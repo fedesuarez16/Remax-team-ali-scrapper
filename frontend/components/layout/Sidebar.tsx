@@ -1,7 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { BarChart3, Building2, ChevronDown, Database, Fence, FileText, Folder, Globe, MapPin, Plus, Search, Sparkles, Users } from 'lucide-react'
+import { BarChart3, Bot, Building2, ChevronDown, Database, Fence, FileText, Folder, Globe, MapPin, Plus, Search, Sparkles, Users } from 'lucide-react'
 import { usePathname } from 'next/navigation'
 import SearchHistoryList from '@/components/layout/SearchHistoryList'
 import { ThemeToggle } from '@/components/layout/ThemeToggle'
@@ -105,6 +105,17 @@ export default function Sidebar() {
         >
           <Plus className="size-4" />
           Nueva búsqueda
+        </Link>
+        <Link
+          href="/copiloto"
+          className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition ${
+            pathname?.startsWith('/copiloto')
+              ? 'bg-muted text-foreground'
+              : 'text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+          }`}
+        >
+          <Bot className="size-4" />
+          Copiloto
         </Link>
         <Link
           href="/properties"
