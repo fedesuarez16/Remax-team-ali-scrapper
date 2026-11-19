@@ -10,6 +10,23 @@ class Settings(BaseSettings):
     CHECKPOINTER_DSN: str = ""            # psycopg dsn; falls back to DATABASE_URL
     REDIS_URL: str = "redis://localhost:6379"
     ANTHROPIC_API_KEY: str = ""
+    # ── Copiloto interno ──────────────────────────────────────────────────────
+    # El agente conversacional que lanza búsquedas y consulta resultados
+    # (app/graphs/copilot). Modelo y esfuerzo por env para poder bajar el costo
+    # sin deploy de código.
+    COPILOT_MODEL: str = "claude-opus-5-5"
+    COPILOT_EFFORT: str = "medium"         # low | medium | high | xhigh | max
+    # Base pública del frontend, para que el copiloto mande links a los
+    # resultados. Vacío = no manda links.
+    FRONTEND_URL: str = ""
+    # ── WhatsApp vía YCloud (canal del copiloto) ─────────────────────────────
+    YCLOUD_API_KEY: str = ""
+    YCLOUD_API_BASE: str = "https://api.ycloud.com/v2"
+    # Secreto de firma del endpoint de webhook (`whsec_...`). Vacío = el
+    # webhook rechaza todo: sin secreto no hay forma de saber quién manda.
+    YCLOUD_WEBHOOK_SECRET: str = ""
+    # Número de negocio conectado en YCloud, en E.164 (`+549...`).
+    WHATSAPP_FROM_NUMBER: str = ""
     APIFY_API_TOKEN: str = ""
     APIFY_USE_MOCK: bool = True
     APIFY_DISABLED: bool = False         # skip los actores de Apify (googlemaps, instagram) — quedan los scrapers directos (zonaprop, mercadolibre, inmobusqueda, mudafy)
@@ -177,7 +194,6 @@ class Settings(BaseSettings):
     # Vacío = salida directa, que es lo correcto en local: el tráfico residencial
     # se factura por GB y una página de ML pesa ~2 MB.
     SCRAPER_PROXY_URL: str = ""
-    YCLOUD_API_KEY: str = ""
     ALLOWED_ORIGINS: str = "http://localhost:3000"
 
     @property

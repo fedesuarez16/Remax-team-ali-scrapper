@@ -141,26 +141,55 @@ def _validated_selection(selection: SourceSelection) -> dict[str, Any]:
     }
 
 
+class SearchJobError(RuntimeError):
+    """No se pudo crear la fila del job."""
+
+
+async def create_search_job(
+    sb: Any,
+    query: str,
+    source_selection: dict[str, Any],
+    *,
+    polygon: list[list[float]] | None = None,
+    localidades: list[str] | None = None,
+    barrios_cerrados: list[str] | None = None,
+) -> str:
+    """Crea la fila `pending` de una búsqueda y devuelve su id.
+
+    La comparten `/start` (chat y mapa) y el copiloto: es el único lugar que
+    sabe la forma de la fila. Sin Supabase no persiste nada, igual que antes.
+    """
+    job_id = str(uuid.uuid4())
+    if sb is None:
+        return job_id
+    try:
+        await sb.table('scraping_jobs').insert({
+            'id': job_id, 'query_raw': query, 'estado': 'pending',
+            'polygon': polygon, 'localidades': localidades or None,
+            # NULL, not `[]`, so a job with no barrios reads identically to
+            # a legacy row — `_read_job_inputs` omits falsy keys.
+            'barrios_cerrados': barrios_cerrados or None,
+            'source_selection': source_selection,
+        }).execute()
+    except Exception as exc:
+        # Without the job row every downstream FK write fails — fail loudly.
+        import logging
+        logging.getLogger(__name__).exception('scraping_jobs insert failed for job %s', job_id)
+        raise SearchJobError(f'No se pudo crear el job: {exc}') from exc
+    return job_id
+
+
 @router.post('/start', response_model=StartScrapingResponse)
 async def start_scraping(body: StartScrapingRequest, request: Request) -> StartScrapingResponse:
-    job_id = str(uuid.uuid4())
     source_selection = _validated_selection(body.source_selection)
-    sb = request.app.state.supabase
-    if sb is not None:
-        try:
-            await sb.table('scraping_jobs').insert({
-                'id': job_id, 'query_raw': body.query, 'estado': 'pending',
-                'polygon': body.polygon, 'localidades': body.localidades or None,
-                # NULL, not `[]`, so a job with no barrios reads identically to
-                # a legacy row — `_read_job_inputs` omits falsy keys.
-                'barrios_cerrados': body.barrios_cerrados or None,
-                'source_selection': source_selection,
-            }).execute()
-        except Exception as exc:
-            # Without the job row every downstream FK write fails — fail loudly.
-            import logging
-            logging.getLogger(__name__).exception('scraping_jobs insert failed for job %s', job_id)
-            raise HTTPException(status_code=500, detail=f'No se pudo crear el job: {exc}') from exc
+    try:
+        job_id = await create_search_job(
+            request.app.state.supabase, body.query, source_selection,
+            polygon=body.polygon, localidades=body.localidades,
+            barrios_cerrados=body.barrios_cerrados,
+        )
+    except SearchJobError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
     return StartScrapingResponse(job_id=job_id)
 
 
@@ -565,6 +594,138 @@ async def resume_scraping(job_id: str, body: ResumeScrapingRequest, request: Req
     )
 
 
+# ── Búsqueda headless (copiloto) ──────────────────────────────────────────────
+#
+# El grafo arranca cuando alguien abre `/stream`; el copiloto no tiene navegador
+# que lo abra. Esto corre la MISMA tubería (`_run_graph_into_queue` +
+# `_stream_graph_events`, que es quien cierra la fila del job) pero consume el
+# stream acá, sin cliente HTTP del otro lado.
+
+# Referencias fuertes a las corridas headless, por lo mismo que `_graph_tasks`:
+# asyncio sólo guarda referencias débiles y una tarea suelta puede ser
+# recolectada a mitad de la búsqueda.
+_headless_runs: set[asyncio.Task[None]] = set()
+
+# El copiloto nunca elige inmobiliarias a mano. Si el grafo pausa para
+# revisarlas (flujo histórico), se sigue sin ninguna: lo que trajeron los
+# portales ya está guardado.
+_SIN_INMOBILIARIAS: dict[str, list[str]] = {'agency_ids': [], 'manual_source_ids': []}
+
+
+def _parse_sse_frame(frame: str) -> tuple[str, dict[str, Any]] | None:
+    """`(evento, data)` de un frame de `_stream_graph_events`; None para keepalives."""
+    name: str | None = None
+    data: dict[str, Any] = {}
+    for line in frame.splitlines():
+        if line.startswith('event: '):
+            name = line[len('event: '):]
+        elif line.startswith('data: '):
+            try:
+                data = json.loads(line[len('data: '):])
+            except ValueError:
+                data = {}
+    return (name, data) if name else None
+
+
+async def _drain_headless(
+    graph: Any,
+    inputs: Any,
+    config: dict[str, Any],
+    sb: Any,
+    job_id: str,
+    cost_ledger: dict[str, dict[str, Any]],
+    llm_ledger: dict[str, float],
+) -> tuple[str | None, str | None]:
+    """Corre una vuelta del grafo y dice cómo terminó: `(desenlace, mensaje)`.
+
+    `done` / `error` ya dejaron la fila cerrada (lo hace `_stream_graph_events`).
+    `clarification` y `agencies_review` NO: son pausas pensadas para un humano
+    mirando la pantalla, y las resuelve quien llama.
+    """
+    queue: asyncio.Queue[Any] = asyncio.Queue()
+    _spawn_graph_task(
+        job_id,
+        _run_graph_into_queue(graph, inputs, config, queue, sb, job_id, cost_ledger, llm_ledger),
+    )
+    outcome: str | None = None
+    message: str | None = None
+    async for frame in _stream_graph_events(queue, sb, job_id, cost_ledger):
+        parsed = _parse_sse_frame(frame)
+        if parsed is None:
+            continue
+        name, data = parsed
+        if name == 'done':
+            outcome = 'done'
+        elif name == 'error' and not data.get('recoverable', True):
+            outcome, message = 'error', data.get('message')
+        elif name == 'clarification':
+            outcome, message = 'clarification', data.get('message')
+        elif name == 'agencies_review' and outcome is None:
+            outcome = 'agencies_review'
+    return outcome, message
+
+
+async def _write_job_failed(sb: Any, job_id: str, message: str) -> None:
+    """Cierra el job en `error` con el motivo legible en `error_msg`."""
+    if sb is None:
+        return
+    from datetime import datetime, timezone
+    try:
+        await sb.table('scraping_jobs').update({
+            'estado': 'error', 'error_msg': message,
+            'completado_at': datetime.now(timezone.utc).isoformat(),
+        }).eq('id', job_id).execute()
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning('job %s failure write-back failed: %s', job_id, exc)
+
+
+async def _run_search_headless(sb: Any, checkpointer: Any, job_id: str, query: str) -> None:
+    from langgraph.types import Command
+
+    try:
+        graph = build_graph(checkpointer=checkpointer)
+        config = {'configurable': {'thread_id': job_id, 'supabase': sb}}
+        inputs: dict[str, Any] = {'query': query, 'job_id': job_id}
+        inputs.update(await _read_job_inputs(sb, job_id))
+        # Los dos ledgers cubren la búsqueda entera, reanudación incluida: es
+        # el mismo proceso, no hace falta sembrarlos desde la base.
+        cost_ledger: dict[str, dict[str, Any]] = {}
+        llm_ledger: dict[str, float] = {}
+
+        outcome, message = await _drain_headless(
+            graph, inputs, config, sb, job_id, cost_ledger, llm_ledger,
+        )
+        if outcome == 'agencies_review':
+            outcome, message = await _drain_headless(
+                graph, Command(resume=_SIN_INMOBILIARIAS), config, sb, job_id,
+                cost_ledger, llm_ledger,
+            )
+
+        if outcome == 'clarification':
+            await _write_job_failed(sb, job_id, message or 'La búsqueda necesita más datos.')
+        elif outcome is None:
+            await _write_job_failed(sb, job_id, 'La búsqueda terminó sin un resultado final.')
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).exception('headless search failed for job %s', job_id)
+        await _write_job_failed(sb, job_id, f'La búsqueda falló: {exc}')
+
+
+async def launch_search_headless(sb: Any, checkpointer: Any, query: str) -> str:
+    """Crea el job, deja la búsqueda corriendo en segundo plano y devuelve el id.
+
+    Fuentes por defecto: todos los portales y el registro revisado de
+    inmobiliarias (la clave `inmobiliarias` presente apaga el descubrimiento
+    por Google Maps). Lanza `SearchJobError` si no se pudo crear la fila.
+    """
+    job_id = await create_search_job(sb, query, _validated_selection(SourceSelection()))
+    task = asyncio.ensure_future(_run_search_headless(sb, checkpointer, job_id, query))
+    _headless_runs.add(task)
+    task.add_done_callback(_headless_runs.discard)
+    return job_id
+
+
 @router.post('/{job_id}/cancel')
 async def cancel_scraping(job_id: str, request: Request) -> dict[str, Any]:
     """Frena la búsqueda y deja lo ya guardado donde está.
@@ -671,53 +832,8 @@ async def get_job_properties(job_id: str, request: Request) -> dict[str, Any]:
     query_raw = job_res.data[0].get('query_raw')
     polygon = job_res.data[0].get('polygon')
 
-    by_id: dict[str, dict[str, Any]] = {}
-    try:
-        try:
-            join_res = await sb.table('search_property_results').select(
-                'property_id,matches_criteria,properties(*)'
-            ).eq('job_id', job_id).execute()
-        except Exception:
-            # matches_criteria column missing (migration not applied) — links
-            # still exist, fetch them without the flag.
-            join_res = await sb.table('search_property_results').select(
-                'property_id,properties(*)'
-            ).eq('job_id', job_id).execute()
-        for row in (join_res.data or []):
-            prop = row.get('properties')
-            if prop:
-                prop['matches_criteria'] = row.get('matches_criteria') is not False
-                by_id[str(prop.get('id'))] = prop
-    except Exception as exc:
-        log.warning('search_property_results unavailable (%s) — falling back to scraping_job_id lookup', exc)
-
-    # Union, not either/or. Links carry the `matches_criteria` verdict, but a
-    # row stamped with this job's id is proof the job scraped it, and the two
-    # sets can disagree: link writing is best-effort and has been observed
-    # failing PARTWAY (job bb382a74 wrote 757 rows and only 30 links, so the
-    # old `if not properties` guard never fired and the view showed 30). A job
-    # whose links failed completely was recovered; one that half-succeeded was
-    # not. Rows recovered here have no link and therefore no criteria verdict —
-    # they count as matching, same as legacy links without the flag.
-    try:
-        owned = await sb.table('properties').select('*').eq('scraping_job_id', job_id).execute()
-        for prop in (owned.data or []):
-            by_id.setdefault(str(prop.get('id')), {**prop, 'matches_criteria': True})
-    except Exception as exc:
-        log.warning('scraping_job_id lookup failed (%s) — serving linked rows only', exc)
-
-    properties = list(by_id.values())
-
-    # `by_id` sólo saca la MISMA fila contada dos veces (por link y por
-    # `scraping_job_id`). La misma propiedad publicada por dos inmobiliarias
-    # son dos filas distintas con dos ids distintos, y hasta acá pasaban las
-    # dos. Se colapsa al servir y no sólo al guardar porque la lista también
-    # arrastra filas de corridas anteriores rescatadas por `scraping_job_id`.
-    from app.services.dedup import collapse_duplicates
-    antes = len(properties)
-    properties = collapse_duplicates(properties)
-    if antes != len(properties):
-        log.info('dedup de resultados: %d -> %d filas', antes, len(properties))
+    from app.services.job_results import load_job_properties
+    properties = await load_job_properties(sb, job_id)
 
     # Rank by relevance to the original query so the best matches surface first.
     if query_raw and properties:

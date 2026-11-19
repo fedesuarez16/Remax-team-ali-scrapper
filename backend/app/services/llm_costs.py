@@ -53,10 +53,16 @@ SEARCH_SCOPES = frozenset({
     SCOPE_EXTRACT_INSTAGRAM,
 })
 
+# Copiloto interno — un llamado por vuelta del loop del agente. No pertenece a
+# ninguna búsqueda (la búsqueda que lanza se contabiliza aparte), así que va
+# con job_id = NULL.
+SCOPE_COPILOT = 'copilot'                # graphs.copilot.nodes.agent
+
 # {model: (usd per 1M input, usd per 1M output)}
 _PRICING: dict[str, tuple[float, float]] = {
     HAIKU_4_5: (1.00, 5.00),
     'claude-haiku-4-5': (1.00, 5.00),
+    'claude-opus-5-5': (4.00, 20.00),
 }
 
 # Cache writes bill above the input rate, cache reads far below it. Neither path

@@ -3,7 +3,7 @@ from fastapi import APIRouter
 from app.api.v1 import (
     properties, leads, scraping, agents, geo, search_history, saved_zones, manual_sources,
     portals, cleanup, ficha_settings, metrics, ficha_folders, barrios_cerrados,
-    ficha_colecciones,
+    ficha_colecciones, copilot,
 )
 
 api_router = APIRouter()
@@ -25,3 +25,7 @@ api_router.include_router(barrios_cerrados.router, prefix="/barrios-cerrados", t
 api_router.include_router(
     ficha_colecciones.router, prefix="/ficha-colecciones", tags=["ficha-colecciones"],
 )
+api_router.include_router(copilot.router, prefix="/copilot", tags=["copilot"])
+# WhatsApp (app/api/v1/whatsapp.py) desactivado por ahora: el copiloto es sólo web.
+# Para reactivarlo: importar `whatsapp` arriba y descomentar esta línea.
+# api_router.include_router(whatsapp.router, prefix="/webhooks", tags=["webhooks"])
