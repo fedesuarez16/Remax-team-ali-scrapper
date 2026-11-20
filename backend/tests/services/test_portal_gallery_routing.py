@@ -62,13 +62,19 @@ async def test_a_remax_ficha_asks_the_portal_api_not_the_dom(
     assert harvested == [], 'no hace falta el harvest genérico: la API ya resolvió'
 
 
-async def test_a_portal_without_a_parser_keeps_the_generic_harvest(
+async def test_an_empty_argenprop_partial_falls_back_to_the_generic_harvest(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Argenprop no tiene parser propio: la escalera vieja sigue intacta."""
+    """Argenprop ya tiene parser propio (el partial de la galería). Si vuelve
+    vacío, la escalera vieja sigue rescatando lo que haya en la ficha."""
     from app.services import apify
 
     url = 'https://www.argenprop.com/ph--9044111'
+
+    async def no_partial(u: str) -> list[str]:
+        return []
+
+    monkeypatch.setattr(apify, 'argenprop_gallery_from_url', no_partial)
 
     async def fake_harvest(urls: list[str], render_budget: int = 8) -> dict[str, list[str]]:
         return {urls[0]: [f'h{i}.jpg' for i in range(6)]}
@@ -92,6 +98,13 @@ async def test_an_inmobusqueda_ficha_stuck_on_one_photo_reaches_the_harvest(
     from app.services import apify
 
     url = 'https://www.inmobusqueda.com.ar/ficha-512291'
+
+    # El parser propio (ficha vía `inmobusqueda_get`) va primero; si el muro lo
+    # deja vacío, el harvest genérico sigue siendo la red de seguridad.
+    async def walled(u: str) -> list[str]:
+        return []
+
+    monkeypatch.setattr(apify, 'inmobusqueda_gallery_from_url', walled)
 
     async def fake_harvest(urls: list[str], render_budget: int = 8) -> dict[str, list[str]]:
         return {urls[0]: [f'h{i}.jpg' for i in range(9)]}

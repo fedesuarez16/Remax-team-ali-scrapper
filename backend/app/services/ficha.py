@@ -449,6 +449,15 @@ async def portal_gallery_from_url(url: str, allow_escalation: bool = True) -> li
         # ficha las trae todas por la misma API.
         from app.services.apify import century21_gallery_from_url
         return await century21_gallery_from_url(url)
+    if 'argenprop' in host:
+        # El HTML de la ficha trae 5 fotos (hero); las 44 del aviso de prueba
+        # llegan por un partial XHR que no está detrás del WAF.
+        from app.services import apify
+        return await apify.argenprop_gallery_from_url(url)
+    if 'inmobusqueda' in host:
+        # La ficha está tras el muro "No soy bot": sólo `inmobusqueda_get` pasa.
+        from app.services import apify
+        return await apify.inmobusqueda_gallery_from_url(url)
     return []
 
 
@@ -553,9 +562,17 @@ def _gallery_looks_incomplete(prop: dict[str, Any]) -> bool:
                 if size and max(int(size[1]), int(size[2])) < 1200:
                     return True
     host = urlparse(prop.get('url_origen') or '').netloc.lower()
+    if 'argenprop' in host or prop.get('fuente') == 'argenprop':
+        # El carrusel de la tarjeta se guarda a `_u_small`/`_u_medium`; la
+        # galería del partial, a `_u_large`. El tamaño dice de dónde vino sin
+        # otro request — contar fotos no sirve: la tarjeta trae hasta 13.
+        return any(_ARGENPROP_CARD_SIZE.search(img or '') for img in imagenes)
     if not any(portal in host for portal in _PORTAL_HOSTS):
         return False
     return len(imagenes) <= _GALERIA_SOSPECHOSA
+
+
+_ARGENPROP_CARD_SIZE = re.compile(r'argenprop\.com/static-content/\d+/[^/]+_u_(?:x?small|medium)\.')
 
 
 async def _enrich_gallery(prop: dict[str, Any], sb: Any) -> None:

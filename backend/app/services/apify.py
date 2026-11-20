@@ -10,6 +10,7 @@ from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
+from collections import Counter
 from itertools import count
 from typing import Any, Awaitable, Callable, Iterable, Iterator, Mapping
 
@@ -1538,6 +1539,121 @@ def _argenprop_card_images(card: Any) -> list[str]:
     return urls[:_MAX_GALLERY]
 
 
+# ── Argenprop: galería COMPLETA del aviso ────────────────────────────────────
+# La tarjeta del listado trae el carrusel (5-13 fotos) y el HTML de la ficha
+# sólo el hero (5). El resto llega por XHR desde este partial, que el JS de la
+# ficha arma con `data-url-get-gallery` + `&tipo=fotos`. Medido 2026-11-20: el
+# aviso `--18810456` tiene 44 fotos ahí, y el endpoint NO está detrás del AWS
+# WAF (200 a un curl pelado, sin cookies) — a diferencia de la ficha (202).
+_ARGENPROP_GALLERY_URL = 'https://www.argenprop.com/aviso/gallerypartial'
+# Carpeta numérica pura: `static-content/324582_a/...` es el logo de la
+# inmobiliaria, no una foto del aviso.
+_ARGENPROP_ASSET_RE = re.compile(
+    r'https?://(?:www\.)?argenprop\.com/static-content/(\d+)/'
+    r'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'
+    r'(?:_[a-z]+)*\.(jpe?g|png|webp)',
+    re.I,
+)
+# Tope de cordura, no de producto: el usuario quiere TODAS las fotos. Sólo
+# evita que un aviso patológico infle la fila.
+_MAX_FULL_GALLERY = 100
+_ARGENPROP_GALLERY_CONCURRENCY = 8
+_INMOBUSQUEDA_GALLERY_CONCURRENCY = 5
+
+
+def argenprop_aviso_id(url: str) -> str | None:
+    """`…--18810456` → '18810456'. None para una URL que no es un aviso."""
+    from urllib.parse import urlparse
+
+    m = re.search(r'--(\d+)/?$', urlparse(url or '').path)
+    return m.group(1) if m else None
+
+
+def _parse_argenprop_gallery(html: str) -> list[str]:
+    """Las fotos del partial, en orden, una vez cada una, a `_u_large`.
+
+    Cada foto aparece dos veces (slide `_u_large` + miniatura `_u_xsmall`): se
+    deduplica por el uuid del asset. Si apareciera más de una carpeta, manda la
+    más frecuente — es la del aviso; cualquier otra es ruido.
+    """
+    hits = [(m.group(1), m.group(2), m.group(3)) for m in _ARGENPROP_ASSET_RE.finditer(html)]
+    if not hits:
+        return []
+    folder = Counter(f for f, _, _ in hits).most_common(1)[0][0]
+    out: list[str] = []
+    seen: set[str] = set()
+    for f, uuid, ext in hits:
+        if f != folder or uuid.lower() in seen:
+            continue
+        seen.add(uuid.lower())
+        out.append(f'https://www.argenprop.com/static-content/{f}/{uuid}_u_large.{ext}')
+    return out[:_MAX_FULL_GALLERY]
+
+
+async def _argenprop_gallery_fetch(params: dict[str, str], proxy: str | None) -> httpx.Response:
+    async with httpx.AsyncClient(
+        timeout=15, follow_redirects=True, trust_env=False, proxy=proxy,
+        headers={
+            'User-Agent': _BROWSER_UA,
+            'Accept-Language': 'es-AR,es;q=0.9',
+            'X-Requested-With': 'XMLHttpRequest',
+        },
+    ) as client:
+        return await client.get(_ARGENPROP_GALLERY_URL, params=params)
+
+
+async def argenprop_gallery_from_url(url: str) -> list[str]:
+    """Galería completa de un aviso de Argenprop. Nunca levanta: [] si no hay.
+
+    Directo primero (gratis). Si el egress está quemado (Railway es datacenter)
+    reintenta por `SCRAPER_PROXY_URL`, que sale residencial.
+    """
+    from app.core.config import settings
+
+    aviso = argenprop_aviso_id(url)
+    if not aviso:
+        return []
+    params = {'idAviso': aviso, 'tipo': 'fotos'}
+    for proxy in dict.fromkeys([None, settings.SCRAPER_PROXY_URL or None]):
+        try:
+            resp = await _argenprop_gallery_fetch(params, proxy)
+        except httpx.HTTPError as exc:
+            logger.info('argenprop gallery %s via %s failed: %s', aviso, 'proxy' if proxy else 'direct', exc)
+            continue
+        if resp.status_code == 200 and (gallery := _parse_argenprop_gallery(resp.text)):
+            return gallery
+    return []
+
+
+async def attach_full_galleries(
+    props: list[RawProperty],
+    fetch: Callable[[str], Awaitable[list[str]]],
+    *,
+    concurrency: int,
+) -> None:
+    """Reemplaza las fotos de tarjeta de cada resultado por la galería del aviso.
+
+    Best-effort por aviso: un fetch que falla o vuelve vacío deja las fotos de
+    la tarjeta, que siguen siendo mejor que nada. A igual cantidad también
+    reemplaza: la galería viene a resolución completa y la tarjeta no.
+    """
+    sem = asyncio.Semaphore(max(1, concurrency))
+
+    async def one(prop: RawProperty) -> None:
+        if not prop.url_origen:
+            return
+        async with sem:
+            try:
+                gallery = await fetch(str(prop.url_origen))
+            except Exception as exc:
+                logger.info('full gallery failed for %s: %s', prop.url_origen, exc)
+                return
+        if gallery and len(gallery) >= len(prop.imagenes):
+            prop.imagenes = gallery
+
+    await asyncio.gather(*(one(p) for p in props))
+
+
 def _parse_argenprop_page(html: str, filters: ScrapingFilters) -> list[RawProperty]:
     """Argenprop's search-results HTML, parsed deterministically (no LLM).
 
@@ -1779,6 +1895,56 @@ async def inmobusqueda_get(url: str, *, params: Any = None) -> httpx.Response:
     raise InmoBusquedaBlocked(
         'InmoBúsqueda solicitó verificación antibot; no se pudo consultar su catálogo.'
     )
+
+
+# ── InmoBúsqueda: galería COMPLETA del aviso ─────────────────────────────────
+# La tarjeta del listado trae UNA miniatura (medido: las 2928 filas guardadas
+# tenían exactamente 1 foto). La ficha trae todas dentro de
+# `div.popup-gallery`: `<a href=original>` + `<img src=/x100/miniatura>`. Se lee
+# con `inmobusqueda_get` porque la ficha está detrás del mismo muro "No soy
+# bot" que el listado — un navegador headless genérico se lo come.
+
+
+def inmobusqueda_listing_id(url: str) -> str | None:
+    """`/ficha-536313` o `/fib-…-512291.html` → el id del aviso."""
+    from urllib.parse import urlparse
+
+    m = re.search(r'(?:ficha-|-)(\d+)(?:\.html?)?/?$', urlparse(url or '').path)
+    return m.group(1) if m else None
+
+
+def _parse_inmobusqueda_ficha_gallery(html: str, listing_id: str) -> list[str]:
+    """Los originales de ESTE aviso, en orden de aparición, sin repetir.
+
+    El path del CDN es `/{inmobiliaria}/{aviso}/[x{N}/]{archivo}`: exigir el id
+    del aviso deja afuera los "similares" de la misma página y el logo.
+    """
+    pattern = re.compile(
+        rf'https?://fotos\d+\.inmobusqueda\.com/\d+/{re.escape(listing_id)}/'
+        r'(?:x\d+/)?[^"\'\s/<>()]+\.(?:jpe?g|png|webp)',
+        re.I,
+    )
+    out: list[str] = []
+    for m in pattern.finditer(html):
+        url = _full_size_image_url(m.group(0))
+        if url not in out:
+            out.append(url)
+    return out[:_MAX_FULL_GALLERY]
+
+
+async def inmobusqueda_gallery_from_url(url: str) -> list[str]:
+    """Galería completa de una ficha de InmoBúsqueda. Nunca levanta."""
+    listing_id = inmobusqueda_listing_id(url)
+    try:
+        resp = await inmobusqueda_get(url)
+    except (InmoBusquedaBlocked, httpx.HTTPError) as exc:
+        logger.info('inmobusqueda gallery %s failed: %s', url, exc)
+        return []
+    # `/ficha-{id}` redirige a `/fib-…-{id}.html`: el id sale de cualquiera.
+    listing_id = listing_id or inmobusqueda_listing_id(str(resp.url))
+    if not listing_id:
+        return []
+    return _parse_inmobusqueda_ficha_gallery(resp.text, listing_id)
 
 # Operation and property-type segments of the URL, read off the portal's own
 # search form. A type it doesn't model falls back to the untyped
@@ -2133,6 +2299,11 @@ async def _scrape_inmobusqueda(
             break
         await on_progress('inmobusqueda', 'running', len(results))
 
+    # La tarjeta trae UNA miniatura: la galería sale de la ficha de cada aviso,
+    # por la misma sesión residencial que ya pasó el muro del listado.
+    await attach_full_galleries(
+        results, inmobusqueda_gallery_from_url, concurrency=_INMOBUSQUEDA_GALLERY_CONCURRENCY,
+    )
     await on_progress('inmobusqueda', 'error' if failed else 'done', len(results))
     return results
 
@@ -5191,6 +5362,11 @@ class ApifyService(BaseApifyService):
                 seen.add(key)
                 results.append(prop)
 
+        # La tarjeta trae sólo el carrusel; la galería entera vive en un partial
+        # sin WAF, un GET liviano por aviso. Ver `argenprop_gallery_from_url`.
+        await attach_full_galleries(
+            results, argenprop_gallery_from_url, concurrency=_ARGENPROP_GALLERY_CONCURRENCY,
+        )
         await on_progress('argenprop', 'done', len(results))
         return results
 

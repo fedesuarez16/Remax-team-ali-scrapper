@@ -896,8 +896,14 @@ def _dedup_triple(
     return (direccion, float(precio) if precio is not None else None, tipo_operacion)
 
 
+# Portals whose search card stores only thumbnails while the scraper now fetches
+# the listing's full gallery. Scoped on purpose: elsewhere a short gallery may be
+# the ficha editor's curation, and a re-scrape must never undo that.
+_CARD_THUMBNAIL_SOURCES = frozenset({'argenprop', 'inmobusqueda'})
+
+
 async def _fill_missing_images(sb: Any, props: list[NormalizedProperty]) -> None:
-    """Backfill galleries onto already-stored rows that still have none.
+    """Backfill galleries onto stored rows that have none or an incomplete one.
 
     `_upsert_properties` writes insert-ignore, so it can never touch an
     existing row — deliberately, because a blind `DO UPDATE` would wipe the
@@ -920,18 +926,27 @@ async def _fill_missing_images(sb: Any, props: list[NormalizedProperty]) -> None
         rows: list[dict[str, Any]] = []
         for chunk in chunk_for_in_filter(list({d for d, _, _ in scraped})):
             res = await sb.table('properties').select(
-                'id,direccion,precio,tipo_operacion,imagenes'
+                'id,direccion,precio,tipo_operacion,url_origen,fuente,imagenes'
             ).in_('direccion', chunk).execute()
             rows.extend(res.data or [])
 
+        from app.services.ficha import _gallery_looks_incomplete
+
         pending: list[tuple[str, list[str]]] = []
         for row in rows:
-            if row.get('imagenes'):  # curated or already filled — hands off
+            stored = row.get('imagenes') or []
+            # A complete gallery may be curated — hands off. An INCOMPLETE one
+            # (the listing card's thumbnails: 1 InmoBúsqueda photo, Argenprop's
+            # `_u_medium` carousel) is what a re-search exists to upgrade; the
+            # ficha already REPLACES those on open, same rule.
+            if stored and not (
+                row.get('fuente') in _CARD_THUMBNAIL_SOURCES and _gallery_looks_incomplete(row)
+            ):
                 continue
             imgs = scraped.get(_dedup_triple(
                 row.get('direccion'), row.get('precio'), row.get('tipo_operacion'),
             ))
-            if imgs:
+            if imgs and imgs != stored and len(imgs) >= len(stored):
                 pending.append((row['id'], imgs))
         if not pending:
             return

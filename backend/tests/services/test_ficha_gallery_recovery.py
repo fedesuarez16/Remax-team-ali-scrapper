@@ -224,10 +224,10 @@ def test_a_healthy_inmobusqueda_gallery_is_left_alone() -> None:
 
 
 def test_a_portal_without_its_own_parser_is_not_retried() -> None:
-    """Argenprop o la web de una inmobiliaria no tienen fuente de verdad barata:
-    reintentar sería pagar harvest headless sin saber si falta algo."""
+    """La web de una inmobiliaria no tiene fuente de verdad barata: reintentar
+    sería pagar harvest headless sin saber si falta algo."""
     prop = {
-        'url_origen': 'https://www.argenprop.com/ph--9044111',
+        'url_origen': 'https://www.inmobiliaria-ejemplo.com.ar/propiedad/9044111',
         'imagenes': [f'a{i}.jpg' for i in range(5)],
     }
     assert _gallery_looks_incomplete(prop) is False

@@ -54,7 +54,10 @@ async def test_unmatched_short_page_does_not_stop_the_search(monkeypatch):
         zona='City Bell', tipo_operacion='venta', tipos_propiedad=['casa'], precio_max=100000,
     ), AsyncMock())
     assert [p.url_origen.rsplit('-', 1)[1] for p in props] == ['2']
-    assert len(requests) == 3
+    listing_pages = [r for r in requests if not r.startswith('/ficha-')]
+    assert len(listing_pages) == 3
+    # The card carries one thumbnail; the full gallery comes from the ficha.
+    assert [r for r in requests if r.startswith('/ficha-')] == ['/ficha-2']
 
 
 async def test_repeated_out_of_zone_page_stops_without_relying_on_matches(monkeypatch):

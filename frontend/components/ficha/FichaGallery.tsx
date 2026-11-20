@@ -45,8 +45,11 @@ export function FichaGallery({ images, title, compact = false }: {
         <div className="flex gap-2 overflow-x-auto p-1 print:hidden" aria-label="Elegir foto">
           {photos.map((src, index) => (
             <button key={`${src}-${index}`} type="button" onClick={() => setSelected(src)} aria-label={`Ver foto ${index + 1}`} aria-pressed={active === index} className={`aspect-[4/3] w-20 shrink-0 overflow-hidden rounded-xl transition sm:w-24 ${active === index ? 'ring-2 ring-foreground ring-offset-2 ring-offset-background' : 'opacity-60 hover:opacity-100'}`}>
+              {/* Una foto muerta en el CDN del portal (InmoBúsqueda sirve 404 en
+                  algunas) se descarta acá también: si no, queda el ícono roto y
+                  el contador cuenta fotos que nadie puede ver. */}
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={src} alt="" loading="lazy" className="h-full w-full object-cover" />
+              <img src={src} alt="" loading="lazy" className="h-full w-full object-cover" onError={() => setFailed((prev) => (prev.includes(src) ? prev : [...prev, src]))} />
             </button>
           ))}
         </div>
