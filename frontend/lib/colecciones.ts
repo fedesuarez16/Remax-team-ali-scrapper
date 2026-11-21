@@ -13,6 +13,11 @@ export type Coleccion = {
   /** Si el cliente ve el mapa con los pines de precio. El agente lo ve siempre. */
   mostrar_mapa: boolean
   enviada_at: string | null
+  /** Primera vez que el cliente abrió el link (las visitas del agente no cuentan). */
+  vista_primera_at: string | null
+  vista_ultima_at: string | null
+  /** Aperturas del cliente, una por sesión de navegador. */
+  vistas: number
   created_at: string
 }
 
@@ -111,6 +116,34 @@ export async function calificarItem(
     'POST',
     { calificacion },
   ))
+}
+
+/** Avisa que el cliente abrió la selección, una vez por sesión de navegador
+ *  (recargar o volver de una propiedad no suma). Pasa por la ruta Next
+ *  `/s/[id]/vista`, que descarta las visitas del agente. Nunca lanza. */
+export function registrarVista(id: string): void {
+  const key = `coleccion_vista:${id}`
+  try {
+    if (sessionStorage.getItem(key)) return
+    sessionStorage.setItem(key, '1')
+  } catch {
+    /* sin sessionStorage: se registra igual */
+  }
+  void fetch(`/s/${encodeURIComponent(id)}/vista`, { method: 'POST', keepalive: true }).catch(() => {})
+}
+
+/** "hace 5 min", "ayer 18:30", "12/11 09:15" — para las vistas del cliente. */
+export function cuandoFue(iso: string): string {
+  const d = new Date(iso)
+  const min = Math.round((Date.now() - d.getTime()) / 60_000)
+  if (min < 1) return 'recién'
+  if (min < 60) return `hace ${min} min`
+  const hora = d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })
+  const hoy = new Date()
+  const ayer = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() - 1)
+  if (d.toDateString() === hoy.toDateString()) return `hoy ${hora}`
+  if (d.toDateString() === ayer.toDateString()) return `ayer ${hora}`
+  return `${d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })} ${hora}`
 }
 
 export async function marcarColeccionEnviada(id: string, enviada = true): Promise<Coleccion | null> {

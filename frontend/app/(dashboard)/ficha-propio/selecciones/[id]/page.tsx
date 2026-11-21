@@ -2,10 +2,10 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
-import { ArrowLeft, Check, Copy, Eye, Loader2, Pencil, Send, Sparkles } from 'lucide-react'
+import { ArrowLeft, Check, Copy, Eye, EyeOff, Loader2, Pencil, Send, Sparkles } from 'lucide-react'
 import { agenteByEmail } from '@/lib/ficha'
 import {
-  actualizarColeccion, coleccionUrl, comentarItem, leerColeccion, marcarColeccionEnviada,
+  actualizarColeccion, coleccionUrl, comentarItem, cuandoFue, leerColeccion, marcarColeccionEnviada,
   quitarItem, reordenarColeccion, type Coleccion, type ColeccionDetalle,
 } from '@/lib/colecciones'
 import { ColeccionView } from '@/components/ficha/coleccion/ColeccionView'
@@ -132,12 +132,29 @@ export default function SeleccionEditorPage() {
             <ArrowLeft className="size-3.5" />
             Fichas propias
           </Link>
-          {coleccion.enviada_at && (
-            <span className="flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-              <Check className="size-3" />
-              Enviada el {new Date(coleccion.enviada_at).toLocaleDateString('es-AR')}
-            </span>
-          )}
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            {coleccion.enviada_at && (
+              <span className="flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                <Check className="size-3" />
+                Enviada el {new Date(coleccion.enviada_at).toLocaleDateString('es-AR')}
+              </span>
+            )}
+            {coleccion.vista_primera_at ? (
+              <span
+                title={`Primera vez: ${new Date(coleccion.vista_primera_at).toLocaleString('es-AR')}`}
+                className="flex items-center gap-1 rounded-full border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-600 dark:text-sky-400"
+              >
+                <Eye className="size-3" />
+                Vista por el cliente · {coleccion.vistas} {coleccion.vistas === 1 ? 'vez' : 'veces'}
+                {coleccion.vista_ultima_at && ` · última ${cuandoFue(coleccion.vista_ultima_at)}`}
+              </span>
+            ) : coleccion.enviada_at ? (
+              <span className="flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                <EyeOff className="size-3" />
+                El cliente todavía no la abrió
+              </span>
+            ) : null}
+          </div>
         </div>
         {preview ? (
           <ColeccionView key="cliente" detalle={detalle} modo="cliente" />

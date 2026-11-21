@@ -283,6 +283,35 @@ async def calificar_item(
     return {'item': res.data[0]}
 
 
+# ── vistas (cliente) ────────────────────────────────────────────────────────
+
+
+@router.post('/{coleccion_id}/vista')
+async def registrar_vista(request: Request, coleccion_id: str) -> dict[str, Any]:
+    """El cliente abrió el link. Lo llama la página pública una vez por sesión
+    de navegador (el front filtra las visitas del propio agente).
+
+    Va aparte del GET a propósito: el editor del agente lee con el mismo GET y
+    no puede marcar la selección como vista. Leer-y-escribir no es atómico,
+    pero dos aperturas en el mismo milisegundo sólo pierden una del conteo;
+    la primera vista, que es lo que importa, nunca se pisa."""
+    sb = _require_sb(request)
+    coleccion = await _get_coleccion(sb, coleccion_id)
+    ahora = _now()
+    res = await (
+        sb.table(COLECCIONES)
+        .update({
+            'vista_primera_at': coleccion.get('vista_primera_at') or ahora,
+            'vista_ultima_at': ahora,
+            'vistas': int(coleccion.get('vistas') or 0) + 1,
+        })
+        .eq('id', coleccion_id).execute()
+    )
+    if not res.data:
+        raise HTTPException(status_code=404, detail='La selección no existe')
+    return {'coleccion': res.data[0]}
+
+
 # ── enviar / borrar ─────────────────────────────────────────────────────────
 
 

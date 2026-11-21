@@ -1,8 +1,8 @@
 'use client'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { Check, ImageIcon, Layers, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react'
-import { borrarColeccion, listarColecciones, type ColeccionResumen } from '@/lib/colecciones'
+import { Check, Eye, EyeOff, ImageIcon, Layers, ThumbsDown, ThumbsUp, Trash2 } from 'lucide-react'
+import { borrarColeccion, cuandoFue, listarColecciones, type ColeccionResumen } from '@/lib/colecciones'
 
 /** Selecciones ya creadas, con lo que el cliente fue calificando. */
 export function SeleccionesLista() {
@@ -42,6 +42,16 @@ export function SeleccionesLista() {
                 <span className="flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400"><ThumbsUp className="size-3" />{c.interesa}</span>
                 <span className="flex items-center gap-0.5 text-red-600 dark:text-red-400"><ThumbsDown className="size-3" />{c.no_interesa}</span>
                 {c.enviada_at && <span className="flex items-center gap-0.5"><Check className="size-3" />Enviada</span>}
+                {c.vista_ultima_at ? (
+                  <span
+                    title={`${c.vistas} ${c.vistas === 1 ? 'vez' : 'veces'} · primera ${c.vista_primera_at ? cuandoFue(c.vista_primera_at) : ''}`}
+                    className="flex items-center gap-0.5 text-sky-600 dark:text-sky-400"
+                  >
+                    <Eye className="size-3" />Vista {cuandoFue(c.vista_ultima_at)}
+                  </span>
+                ) : c.enviada_at ? (
+                  <span className="flex items-center gap-0.5"><EyeOff className="size-3" />Sin abrir</span>
+                ) : null}
               </p>
             </Link>
             {confirmando === c.id ? (

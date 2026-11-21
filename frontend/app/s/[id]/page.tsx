@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 import { Building2, Loader2 } from 'lucide-react'
-import { calificarItem, leerColeccion, type Calificacion, type ColeccionDetalle } from '@/lib/colecciones'
+import { calificarItem, leerColeccion, registrarVista, type Calificacion, type ColeccionDetalle } from '@/lib/colecciones'
 import { ColeccionView } from '@/components/ficha/coleccion/ColeccionView'
 import { useFichaTextos } from '@/hooks/useFichaTextos'
 
@@ -21,7 +21,11 @@ export default function SeleccionPublicaPage() {
     if (!id) return
     const ctrl = new AbortController()
     leerColeccion(id, ctrl.signal)
-      .then(setDetalle)
+      .then((d) => {
+        setDetalle(d)
+        // Sólo si cargó: un link roto no cuenta como "lo vio".
+        registrarVista(id)
+      })
       .catch((e) => {
         if (e instanceof DOMException && e.name === 'AbortError') return
         setError(e instanceof Error ? e.message : 'Error desconocido')
