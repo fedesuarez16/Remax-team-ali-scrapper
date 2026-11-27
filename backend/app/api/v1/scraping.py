@@ -846,4 +846,6 @@ async def get_job_properties(job_id: str, request: Request) -> dict[str, Any]:
     _photo_aware_sort(properties)
 
     properties, counts = _classify_properties(properties, polygon)
+    from app.services.indicadores import adjuntar as _adjuntar_indicadores
+    await _adjuntar_indicadores(sb, properties)
     return {'properties': properties, 'polygon': polygon, 'counts': counts}

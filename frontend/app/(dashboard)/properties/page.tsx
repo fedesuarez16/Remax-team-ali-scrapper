@@ -8,6 +8,7 @@ import { SelectCheckbox } from '@/components/properties/SelectCheckbox'
 import { EnviarFichasBar } from '@/components/properties/EnviarFichasBar'
 import type { Property } from '@/hooks/useSSEStream'
 import { estaUbicada } from '@/lib/geo'
+import type { Indicadores, PropertyConIndicadores } from '@/lib/indicadores'
 import { sortVentaFirst } from '@/lib/operacion'
 import { EMPTY_FILTER, FilterBar, matchesFilter, type Filter } from '@/lib/propertyFilters'
 import { cn } from '@/lib/utils'
@@ -32,7 +33,7 @@ function PropertiesPage() {
   const searchParams = useSearchParams()
   const jobId = searchParams.get('job_id')
 
-  const [properties, setProperties] = useState<Property[]>([])
+  const [properties, setProperties] = useState<PropertyConIndicadores[]>([])
   const [total, setTotal] = useState(0)
   const [page, setPage] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -100,7 +101,21 @@ function PropertiesPage() {
    *  coinciden y el desplegable — muestran exactamente la misma tarjeta, y
    *  duplicar el JSX garantizaba que una de las dos se quedara sin el
    *  checkbox o sin el botón del mapa. */
-  const renderCard = (p: Property, i: number) => {
+  const setIndicadores = (id: string, indicadores: Indicadores) =>
+    setProperties((prev) =>
+      prev.map((x) =>
+        x.id === id
+          ? {
+              ...x,
+              indicadores,
+              // `enviada` vive en enviada_at: mantener el banner en sincronía.
+              enviada_at: indicadores.enviada ? (x.enviada_at ?? new Date().toISOString()) : null,
+            }
+          : x
+      )
+    )
+
+  const renderCard = (p: PropertyConIndicadores, i: number) => {
     const key = keyFor(p, i)
     const isSel = selected.has(key)
     const ubicada = estaUbicada(p)
@@ -128,7 +143,11 @@ function PropertiesPage() {
             <MapPinOff className="size-3.5" />
           </span>
         )}
-        <PropertyCard p={p} onSelect={ubicada ? () => selectFromList(p.id!) : undefined} />
+        <PropertyCard
+          p={p}
+          onSelect={ubicada ? () => selectFromList(p.id!) : undefined}
+          onIndicadoresChange={p.id ? (next) => setIndicadores(p.id!, next) : undefined}
+        />
       </div>
     )
   }

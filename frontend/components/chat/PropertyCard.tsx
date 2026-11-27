@@ -2,7 +2,10 @@
 import { CheckCircle2, ExternalLink, MapPin } from 'lucide-react'
 import { PropertyPhoto } from '@/components/property/PropertyPhoto'
 import type { Property } from '@/hooks/useSSEStream'
+import { IndicadoresBar } from '@/components/properties/IndicadoresBar'
+import type { Indicadores, PropertyConIndicadores } from '@/lib/indicadores'
 import { operacionLabel } from '@/lib/operacion'
+import { cn } from '@/lib/utils'
 
 function fmtPrice(p: Property) {
   if (p.precio == null) return 'Consultar'
@@ -86,8 +89,12 @@ function fmtEnviada(iso: string): string {
 export function PropertyCard({
   p,
   onSelect,
+  onIndicadoresChange,
 }: {
-  p: Property
+  p: PropertyConIndicadores
+  /** Si viene, la card muestra el botón para editar los indicadores manuales
+   *  y avisa acá cada cambio (optimista y luego el valor guardado). */
+  onIndicadoresChange?: (next: Indicadores) => void
   /** Si viene, el click en la tarjeta SELECCIONA (p. ej. para marcarla en el
    *  mapa) y la publicación original pasa a un botón propio. Sin él, el click
    *  abre la publicación como siempre. */
@@ -98,9 +105,25 @@ export function PropertyCard({
   const enviadaEl = p.enviada_at ? fmtEnviada(p.enviada_at) : ''
   const openOrigen = () => p.url_origen && window.open(p.url_origen, '_blank', 'noopener')
   const clickable = Boolean(onSelect || p.url_origen)
+  const ind = p.indicadores
+  // Descartada / reservada: siguen en la lista pero se apagan. Favorita resalta.
+  const atenuada = Boolean(ind?.descartada || ind?.reservada)
+  const favorita = Boolean(ind?.favorita) && !atenuada
+  const editable = Boolean(onIndicadoresChange && p.id)
 
   return (
-    <div className="group relative overflow-hidden rounded-2xl border border-border bg-card transition-all duration-200 hover:border-foreground/20 hover:bg-muted/30 hover:shadow-lg hover:shadow-black/5" onClick={onSelect ?? openOrigen} style={clickable ? {cursor: 'pointer'} : undefined}>
+    <div
+      className={cn(
+        'group relative rounded-2xl border border-border bg-card transition-all duration-200 hover:border-foreground/20 hover:bg-muted/30 hover:shadow-lg hover:shadow-black/5',
+        atenuada && 'opacity-50 grayscale hover:opacity-90 hover:grayscale-0',
+        favorita && 'border-yellow-400 ring-1 ring-yellow-400/70 shadow-md shadow-yellow-500/10'
+      )}
+      onClick={onSelect ?? openOrigen}
+      style={clickable ? {cursor: 'pointer'} : undefined}
+    >
+      {/* Sólo la parte de arriba recorta: el menú de indicadores tiene que poder
+          desbordar la card por abajo. */}
+      <div className="overflow-hidden rounded-t-2xl">
 
       {/* Ya se le mandó al cliente — la señal más importante al volver a una búsqueda */}
       {p.enviada_at && (
@@ -151,9 +174,19 @@ export function PropertyCard({
           </div>
         )}
       </div>
+      </div>
 
       {/* Content */}
       <div className="p-3">
+        {(editable || (ind && Object.values(ind).some(Boolean))) && (
+          <div className="mb-2">
+            <IndicadoresBar
+              propertyId={editable ? p.id : undefined}
+              indicadores={ind}
+              onChange={onIndicadoresChange}
+            />
+          </div>
+        )}
         {/* Price */}
         <div className="flex items-start justify-between gap-2">
           <p className="text-base font-semibold tracking-tight text-foreground">{fmtPrice(p)}</p>

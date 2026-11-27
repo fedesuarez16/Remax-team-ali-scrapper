@@ -10,6 +10,7 @@ import logging
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
 
 from app.core.database import chunk_for_in_filter
+from app.services import indicadores as _indicadores
 from app.services.ficha import _fetch_full_gallery, _gallery_looks_incomplete
 from app.services.ficha import enrich_ficha as _enrich_ficha
 from app.services.importer import import_property_from_url as _import_property
@@ -141,7 +142,9 @@ async def list_properties(
             # with the `q` one above instead of replacing it.
             query = query.or_(zona_expr)
         result = await query.range(offset, offset + limit - 1).execute()
-        return {'properties': result.data, 'total': result.count or 0}
+        rows = result.data or []
+        await _indicadores.adjuntar(sb, rows)
+        return {'properties': rows, 'total': result.count or 0}
     except Exception as e:
         return {'properties': [], 'total': 0, 'error': str(e)}
 
@@ -494,6 +497,7 @@ async def get_property(
     if _gallery_looks_incomplete(prop) and prop['id'] not in _GALERIA_AGENDADAS:
         _GALERIA_AGENDADAS.add(prop['id'])
         background_tasks.add_task(_recuperar_galeria_lenta, prop, sb)
+    await _indicadores.adjuntar(sb, [prop])
     return {'property': prop}
 
 
@@ -611,6 +615,49 @@ async def update_property(property_id: str, request: Request, body: dict) -> dic
     if not res.data:
         raise HTTPException(status_code=404, detail='Property not found')
     return {'property': res.data[0]}
+
+
+@router.put('/{property_id}/indicadores')
+async def update_indicadores(property_id: str, request: Request, body: dict) -> dict[str, Any]:
+    """Activar/desactivar los indicadores MANUALES de una propiedad.
+
+    Body: ``{"favorita": true, "descartada": false, ...}`` — sólo las claves
+    que cambian. Los manuales van a ``property_indicadores`` (upsert por
+    ``property_id``), nunca a ``properties``; ``enviada`` sella o limpia
+    ``properties.enviada_at``. Los automáticos (nueva, mucho_tiempo,
+    cambio_precio) no se escriben: 400.
+    """
+    sb = request.app.state.supabase
+    if sb is None:
+        return {'indicadores': None, 'error': 'Supabase no configurado'}
+
+    invalid = [k for k in body if k not in _indicadores.EDITABLES]
+    if invalid:
+        raise HTTPException(status_code=400, detail=f'indicadores no editables: {", ".join(invalid)}')
+    if not body or not all(isinstance(v, bool) for v in body.values()):
+        raise HTTPException(status_code=400, detail='cada indicador debe ser true/false')
+
+    res = await sb.table('properties').select('*').eq('id', property_id).limit(1).execute()
+    if not res.data:
+        raise HTTPException(status_code=404, detail='Property not found')
+    prop = res.data[0]
+
+    if 'enviada' in body:
+        stamp = datetime.now(timezone.utc).isoformat() if body['enviada'] else None
+        await sb.table('properties').update({'enviada_at': stamp}).eq('id', property_id).execute()
+        prop['enviada_at'] = stamp
+
+    manual = {k: v for k, v in body.items() if k in _indicadores.MANUALES}
+    if manual:
+        row = {
+            'property_id': property_id,
+            **manual,
+            'updated_at': datetime.now(timezone.utc).isoformat(),
+        }
+        await sb.table(_indicadores.TABLE).upsert(row, on_conflict='property_id').execute()
+
+    await _indicadores.adjuntar(sb, [prop])
+    return {'property_id': property_id, 'indicadores': prop['indicadores']}
 
 
 @router.post('/{property_id}/enrich')
