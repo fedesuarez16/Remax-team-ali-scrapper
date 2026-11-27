@@ -108,6 +108,44 @@ def test_rows_without_url_never_flag_price_change() -> None:
     assert ind.resumir(prop, None, [prop, other], NOW)['cambio_precio'] is None
 
 
+def test_portal_url_is_not_listing_identity_for_googlemaps_or_instagram() -> None:
+    # Una URL de googlemaps/instagram es una página con VARIOS avisos: otra fila
+    # con la misma URL no es el mismo aviso con otro precio.
+    for fuente in ('googlemaps', 'instagram'):
+        prop = _prop(fuente=fuente, precio=90000, timestamp_scrapeo=_ago(2))
+        older = {'id': 'o', 'fuente': fuente, 'url_origen': prop['url_origen'],
+                 'precio': 100000, 'moneda': 'USD', 'timestamp_scrapeo': _ago(40)}
+        assert ind.resumir(prop, None, [prop, older], NOW)['cambio_precio'] is None
+
+
+def test_other_operation_with_same_url_is_not_a_price_change() -> None:
+    prop = _prop(tipo_operacion='venta', precio=90000, timestamp_scrapeo=_ago(2))
+    alquiler = {'id': 'o', 'url_origen': prop['url_origen'], 'tipo_operacion': 'alquiler',
+                'precio': 500, 'moneda': 'USD', 'timestamp_scrapeo': _ago(40)}
+    assert ind.resumir(prop, None, [prop, alquiler], NOW)['cambio_precio'] is None
+
+
+def test_age_counts_from_the_first_time_the_listing_was_seen() -> None:
+    # Re-scrapeo que insertó otra fila (precio o dirección cambiada): el aviso
+    # NO es nuevo, lleva 200 días en el mercado.
+    prop = _prop(timestamp_scrapeo=_ago(2))
+    first = {'id': 'o', 'url_origen': prop['url_origen'], 'precio': prop['precio'],
+             'moneda': 'USD', 'timestamp_scrapeo': _ago(200)}
+    out = ind.resumir(prop, None, [prop, first], NOW)
+    assert out['nueva'] is False
+    assert out['mucho_tiempo'] is True
+
+
+def test_misma_publicacion_groups_by_url_and_operation_except_multi_listing_sources() -> None:
+    a = {'fuente': 'remax', 'url_origen': 'u', 'tipo_operacion': 'venta'}
+    assert ind.misma_publicacion(a, {**a, 'fuente': 'remaxroble'})
+    assert not ind.misma_publicacion(a, {**a, 'tipo_operacion': 'alquiler'})
+    assert not ind.misma_publicacion(a, {**a, 'url_origen': 'v'})
+    g = {**a, 'fuente': 'googlemaps'}
+    assert not ind.misma_publicacion(g, g)
+    assert not ind.misma_publicacion({**a, 'url_origen': None}, {**a, 'url_origen': None})
+
+
 # ── manuales ─────────────────────────────────────────────────────────────────
 
 def test_manual_flags_default_to_false() -> None:
@@ -179,7 +217,9 @@ async def test_adjuntar_sets_indicadores_on_every_property() -> None:
     props = [dict(p1), dict(p2)]
     await ind.adjuntar(sb, props, now=NOW)
 
-    assert props[0]['indicadores']['nueva'] is True
+    # Visto por primera vez hace 40 días (fila p0): no es nueva aunque la fila
+    # vigente sea de hace 2.
+    assert props[0]['indicadores']['nueva'] is False
     assert props[0]['indicadores']['cambio_precio']['direccion'] == 'baja'
     assert props[1]['indicadores']['mucho_tiempo'] is True
     assert props[1]['indicadores']['favorita'] is True

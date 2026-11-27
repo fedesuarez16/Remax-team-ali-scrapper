@@ -96,9 +96,12 @@ async def list_properties(
         zona_expr = ','.join(groups)
 
     try:
+        # Una card por aviso: las filas reemplazadas por un re-scrapeo (p. ej.
+        # el precio anterior) quedan como historial, no se listan.
         query = (
             sb.table('properties')
             .select('*', count='exact')
+            .is_('reemplazada_at', 'null')
             .order('created_at', desc=True)
         )
         for column, raw in (
@@ -200,11 +203,13 @@ async def properties_map(request: Request, limit: int = 50000) -> dict[str, Any]
                 )
                 .not_.is_('lat', 'null')
                 .not_.is_('lng', 'null')
+                .is_('reemplazada_at', 'null')
             ),
             limit=limit,
         )
         missing_res = await (
-            sb.table('properties').select('id', count='exact').is_('lat', 'null').execute()
+            sb.table('properties').select('id', count='exact')
+            .is_('lat', 'null').is_('reemplazada_at', 'null').execute()
         )
         cartera: list[dict[str, Any]] = []
         cartera_missing = 0
@@ -642,19 +647,19 @@ async def update_indicadores(property_id: str, request: Request, body: dict) -> 
         raise HTTPException(status_code=404, detail='Property not found')
     prop = res.data[0]
 
+    # Todas las filas del mismo aviso (la vigente + su historial de precio).
+    ids = await _indicadores.ids_misma_publicacion(sb, prop)
+
     if 'enviada' in body:
         stamp = datetime.now(timezone.utc).isoformat() if body['enviada'] else None
-        await sb.table('properties').update({'enviada_at': stamp}).eq('id', property_id).execute()
+        await sb.table('properties').update({'enviada_at': stamp}).in_('id', ids).execute()
         prop['enviada_at'] = stamp
 
     manual = {k: v for k, v in body.items() if k in _indicadores.MANUALES}
     if manual:
-        row = {
-            'property_id': property_id,
-            **manual,
-            'updated_at': datetime.now(timezone.utc).isoformat(),
-        }
-        await sb.table(_indicadores.TABLE).upsert(row, on_conflict='property_id').execute()
+        now = datetime.now(timezone.utc).isoformat()
+        rows = [{'property_id': pid, **manual, 'updated_at': now} for pid in ids]
+        await sb.table(_indicadores.TABLE).upsert(rows, on_conflict='property_id').execute()
 
     await _indicadores.adjuntar(sb, [prop])
     return {'property_id': property_id, 'indicadores': prop['indicadores']}

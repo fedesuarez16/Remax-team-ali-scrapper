@@ -41,6 +41,9 @@ class _FakeSelectQuery:
     def or_(self, clause: str) -> '_FakeSelectQuery':
         return self._record('or', clause)
 
+    def is_(self, column: str, value) -> '_FakeSelectQuery':
+        return self._record('is', column, value)
+
     def range(self, start: int, end: int) -> '_FakeSelectQuery':
         return self._record('range', start, end)
 
@@ -151,3 +154,14 @@ async def test_existing_filters_keep_working_combined() -> None:
     assert ('eq', 'tipo_operacion', 'venta') in filters
     assert ('lte', 'precio', 300000) in filters
     assert any(c[0] == 'or' and 'palermo' in c[1] for c in filters)
+
+
+async def test_listing_hides_rows_replaced_by_a_newer_scrape() -> None:
+    # Un aviso re-scrapeado con otro precio deja una fila vieja (historial de
+    # precio): el listado muestra sólo la vigente.
+    fake_sb = _FakeSupabase()
+    async with _client(fake_sb) as client:
+        resp = await client.get('/properties')
+
+    assert resp.status_code == 200
+    assert ('is', 'reemplazada_at', 'null') in fake_sb.calls

@@ -28,8 +28,8 @@ class _Query:
             self._op = ('select', None)
         return self
 
-    def upsert(self, row: dict[str, Any], on_conflict: str = '') -> '_Query':
-        self._op = ('upsert', (row, on_conflict))
+    def upsert(self, row: Any, on_conflict: str = '') -> '_Query':
+        self._op = ('upsert', (row if isinstance(row, list) else [row], on_conflict))
         return self
 
     def update(self, patch: dict[str, Any]) -> '_Query':
@@ -53,13 +53,17 @@ class _Query:
         self._db.writes.append((self._table, kind, arg, dict(self._eq)))
         rows = self._db.tables.setdefault(self._table, [])
         if kind == 'upsert':
-            row, key = arg
-            existing = next((r for r in rows if r.get(key) == row[key]), None)
-            if existing is None:
-                rows.append(dict(row))
-                return _Res([dict(row)])
-            existing.update(row)
-            return _Res([dict(existing)])
+            batch, key = arg
+            out = []
+            for row in batch:
+                existing = next((r for r in rows if r.get(key) == row[key]), None)
+                if existing is None:
+                    rows.append(dict(row))
+                    out.append(dict(row))
+                else:
+                    existing.update(row)
+                    out.append(dict(existing))
+            return _Res(out)
         matched = [
             r for r in rows
             if all(r.get(k) == v for k, v in self._eq.items())
@@ -141,3 +145,34 @@ async def test_unknown_property_is_404() -> None:
     sb.tables['properties'] = []
     res = await _put(sb, {'favorita': True})
     assert res.status_code == 404
+
+
+def _sb_with_siblings() -> _FakeSb:
+    base = {'url_origen': 'https://x/1', 'tipo_operacion': 'venta', 'moneda': 'USD',
+            'fuente': 'zonaprop', 'enviada_at': None}
+    return _FakeSb({
+        'properties': [
+            {**base, 'id': 'p1', 'precio': 90, 'timestamp_scrapeo': '2026-11-26T00:00:00+00:00'},
+            {**base, 'id': 'p0', 'precio': 100, 'timestamp_scrapeo': '2026-09-01T00:00:00+00:00',
+             'reemplazada_at': '2026-11-26T00:00:00+00:00'},
+            {**base, 'id': 'alq', 'tipo_operacion': 'alquiler', 'precio': 1,
+             'timestamp_scrapeo': '2026-09-01T00:00:00+00:00'},
+        ],
+        'property_indicadores': [],
+    })
+
+
+async def test_manual_flags_apply_to_every_row_of_the_same_listing() -> None:
+    # Las filas viejas del mismo aviso (historial de precio) comparten estado:
+    # si no, al abrir la ficha vieja o al re-scrapear se "pierde" la favorita.
+    sb = _sb_with_siblings()
+    await _put(sb, {'favorita': True})
+    marcadas = {r['property_id'] for r in sb.tables['property_indicadores'] if r.get('favorita')}
+    assert marcadas == {'p1', 'p0'}
+
+
+async def test_enviada_applies_to_every_row_of_the_same_listing() -> None:
+    sb = _sb_with_siblings()
+    await _put(sb, {'enviada': True})
+    enviadas = {r['id'] for r in sb.tables['properties'] if r.get('enviada_at')}
+    assert enviadas == {'p1', 'p0'}

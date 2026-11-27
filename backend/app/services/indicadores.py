@@ -3,9 +3,9 @@
 Dos familias, con dos fuentes distintas:
 
 AUTOMÁTICOS — se calculan al leer, nunca se guardan:
-- ``nueva`` / ``mucho_tiempo``: edad de ``timestamp_scrapeo``, que es la
-  PRIMERA vez que el scraper vio la fila (el upsert es insert-ignore, nunca la
-  refresca). Ojo: no es la fecha de publicación en el portal.
+- ``nueva`` / ``mucho_tiempo``: edad del ``timestamp_scrapeo`` MÁS VIEJO entre
+  las filas de la misma publicación — la primera vez que el scraper vio el
+  aviso. Ojo: no es la fecha de publicación en el portal.
 - ``cambio_precio``: la clave de dedup de ``properties`` incluye ``precio``,
   así que cuando un aviso cambia de precio el scraper inserta OTRA fila con el
   mismo ``url_origen``. La fila anterior más reciente con otro precio es el
@@ -30,6 +30,11 @@ log = logging.getLogger(__name__)
 
 TABLE = 'property_indicadores'
 
+# Fuentes cuya `url_origen` NO identifica un aviso: googlemaps guarda la página
+# de la inmobiliaria (medido: una URL con casa, depto y PH a la vez) e
+# instagram el post (un carrusel puede traer varias unidades).
+URL_NO_IDENTIFICA: frozenset[str] = frozenset({'googlemaps', 'instagram'})
+
 NUEVA_DIAS = 7
 MUCHO_TIEMPO_DIAS = 90
 
@@ -51,17 +56,30 @@ def _parse_ts(raw: Any) -> datetime | None:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+def misma_publicacion(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """¿Son dos filas del mismo aviso? Misma URL y misma operación, salvo en
+    las fuentes donde la URL agrupa varios avisos. Es la misma regla que usa el
+    trigger `properties_marcar_reemplazadas` en la base."""
+    url = a.get('url_origen')
+    return bool(
+        url
+        and url == b.get('url_origen')
+        and a.get('tipo_operacion') == b.get('tipo_operacion')
+        and a.get('fuente') not in URL_NO_IDENTIFICA
+        and b.get('fuente') not in URL_NO_IDENTIFICA
+    )
+
+
 def _cambio_precio(prop: dict[str, Any], historial: list[dict[str, Any]]) -> dict[str, Any] | None:
-    url = prop.get('url_origen')
     precio = prop.get('precio')
     ts = _parse_ts(prop.get('timestamp_scrapeo'))
-    if not url or precio is None or ts is None:
+    if precio is None or ts is None:
         return None
 
     previa: dict[str, Any] | None = None
     previa_ts: datetime | None = None
     for row in historial:
-        if row.get('url_origen') != url or row.get('id') == prop.get('id'):
+        if row.get('id') == prop.get('id') or not misma_publicacion(prop, row):
             continue
         row_ts = _parse_ts(row.get('timestamp_scrapeo'))
         otro = row.get('precio')
@@ -88,8 +106,14 @@ def resumir(
     now: datetime,
 ) -> dict[str, Any]:
     """Todos los indicadores de UNA propiedad. Puro: sin I/O."""
-    ts = _parse_ts(prop.get('timestamp_scrapeo'))
-    edad = (now - ts) if ts else None
+    vistas = [
+        t for t in (
+            _parse_ts(r.get('timestamp_scrapeo'))
+            for r in [prop, *(r for r in historial if misma_publicacion(prop, r))]
+        )
+        if t is not None
+    ]
+    edad = (now - min(vistas)) if vistas else None
     out: dict[str, Any] = {
         'nueva': edad is not None and edad < timedelta(days=NUEVA_DIAS),
         'mucho_tiempo': edad is not None and edad > timedelta(days=MUCHO_TIEMPO_DIAS),
@@ -136,7 +160,8 @@ async def adjuntar(sb: Any, props: list[dict[str, Any]], now: datetime | None = 
     if urls:
         try:
             historial = await _select_in(
-                sb, 'properties', 'id,url_origen,precio,moneda,timestamp_scrapeo',
+                sb, 'properties',
+                'id,fuente,url_origen,tipo_operacion,precio,moneda,timestamp_scrapeo',
                 'url_origen', urls,
             )
         except Exception as exc:
@@ -153,3 +178,24 @@ async def adjuntar(sb: Any, props: list[dict[str, Any]], now: datetime | None = 
             por_url.get(p.get('url_origen') or '', []),
             now,
         )
+
+
+async def ids_misma_publicacion(sb: Any, prop: dict[str, Any]) -> list[str]:
+    """Ids de todas las filas del mismo aviso que `prop`, incluida ella.
+
+    Los indicadores manuales y `enviada` son del AVISO, no de una fila: se
+    escriben en todas para que la ficha vieja y la vigente digan lo mismo.
+    """
+    own = str(prop['id'])
+    url = prop.get('url_origen')
+    if not url or prop.get('fuente') in URL_NO_IDENTIFICA:
+        return [own]
+    res = await (
+        sb.table('properties')
+        .select('id,fuente,url_origen,tipo_operacion')
+        .eq('url_origen', url)
+        .eq('tipo_operacion', prop.get('tipo_operacion'))
+        .execute()
+    )
+    ids = [str(r['id']) for r in (res.data or []) if misma_publicacion(prop, r)]
+    return list(dict.fromkeys([own, *ids]))
