@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Loader2, Tags } from 'lucide-react'
 import {
+  AUTOMATICOS_TEXTO,
   MANUALES,
   MUCHO_TIEMPO,
   NUEVA,
@@ -16,12 +17,20 @@ const VACIOS: Indicadores = {
   nueva: false,
   mucho_tiempo: false,
   cambio_precio: null,
+  scrapeada: false,
+  apto_credito: false,
+  en_pozo: false,
+  exclusiva: false,
   enviada: false,
   vista: false,
   visitada: false,
   favorita: false,
   descartada: false,
   reservada: false,
+  destacada: false,
+  negociacion: false,
+  vendida: false,
+  exclusiva_remax: false,
 }
 
 /**
@@ -80,6 +89,7 @@ export function IndicadoresBar({
     ind.mucho_tiempo && { key: 'mucho_tiempo', ...MUCHO_TIEMPO },
     ind.cambio_precio && { key: 'cambio_precio', ...cambioPrecioDef(ind.cambio_precio) },
     ...MANUALES.filter((m) => ind[m.key]),
+    ...AUTOMATICOS_TEXTO.filter((a) => ind[a.key]),
   ].filter(Boolean) as { key: string; label: string; icon: typeof NUEVA.icon; className: string }[]
 
   return (
@@ -144,7 +154,8 @@ export function IndicadoresBar({
             )
           })}
           <p className="border-t border-border px-2 pb-1 pt-1.5 text-[11px] leading-snug text-muted-foreground">
-            “Nueva”, “Mucho tiempo” y “Cambio de precio” se calculan solos a partir del scrapeo.
+            Nueva, Mucho tiempo, Cambio de precio, Scrapeada, Apto crédito, En pozo y Exclusiva se
+            calculan solas a partir del aviso.
           </p>
           {error && <p className="px-2 pb-1 text-xs text-red-600">{error}</p>}
         </div>

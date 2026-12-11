@@ -176,3 +176,17 @@ async def test_enviada_applies_to_every_row_of_the_same_listing() -> None:
     await _put(sb, {'enviada': True})
     enviadas = {r['id'] for r in sb.tables['properties'] if r.get('enviada_at')}
     assert enviadas == {'p1', 'p0'}
+
+
+async def test_new_manual_labels_are_editable() -> None:
+    sb = _sb()
+    res = await _put(sb, {'vendida': True, 'exclusiva_remax': True})
+    assert res.status_code == 200
+    row = sb.tables['property_indicadores'][0]
+    assert row['vendida'] is True and row['exclusiva_remax'] is True
+    assert res.json()['indicadores']['vendida'] is True
+
+
+async def test_text_derived_labels_cannot_be_written() -> None:
+    res = await _put(_sb(), {'apto_credito': True})
+    assert res.status_code == 400

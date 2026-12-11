@@ -10,9 +10,13 @@ AUTOMÁTICOS — se calculan al leer, nunca se guardan:
   así que cuando un aviso cambia de precio el scraper inserta OTRA fila con el
   mismo ``url_origen``. La fila anterior más reciente con otro precio es el
   precio anterior.
+- ``scrapeada``: la fuente no es ``manual`` (no la cargó el agente).
+- ``apto_credito`` / ``en_pozo`` / ``exclusiva``: frases del título o la
+  descripción; ``apto_credito`` también del destacado "Apto crédito" de la ficha.
 
 MANUALES — los marca el usuario:
-- vista, visitada, favorita, descartada, reservada → tabla
+- vista, visitada, favorita, descartada, reservada, destacada, negociacion,
+  vendida, exclusiva_remax → tabla
   ``property_indicadores`` (una fila por propiedad). Aparte de ``properties``
   a propósito: el scraper es dueño de esa tabla y la UI no debe pisarla.
 - enviada → reusa ``properties.enviada_at`` (la sella "Preparar y enviar"),
@@ -21,6 +25,7 @@ MANUALES — los marca el usuario:
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -38,7 +43,21 @@ URL_NO_IDENTIFICA: frozenset[str] = frozenset({'googlemaps', 'instagram'})
 NUEVA_DIAS = 7
 MUCHO_TIEMPO_DIAS = 90
 
-MANUALES: tuple[str, ...] = ('vista', 'visitada', 'favorita', 'descartada', 'reservada')
+MANUALES: tuple[str, ...] = (
+    'vista', 'visitada', 'favorita', 'descartada', 'reservada',
+    'destacada', 'negociacion', 'vendida', 'exclusiva_remax',
+)
+
+# Etiquetas que salen del texto del aviso. Frases, no palabras sueltas:
+# "exclusivo/a" solo describe barrios ("zona exclusiva") la mayoría de las veces.
+_APTO_CREDITO = re.compile(r'\bapto\s*(?:a\s*)?cr[eé]dito', re.I)
+_NO_APTO_CREDITO = re.compile(r'\bno\s+(?:es\s+)?apto\s*(?:a\s*)?cr[eé]dito', re.I)
+_EN_POZO = re.compile(r'\b(?:en pozo|desde el pozo|pre-?venta)\b', re.I)
+_EXCLUSIVA = re.compile(
+    r'\b(?:(?:con|en) exclusividad|exclusividad (?:de|con|a|para)|en exclusiva|venta exclusiva'
+    r'|exclusivo de (?:la |nuestra )?inmobiliaria)\b',
+    re.I,
+)
 # Editables desde la UI: los manuales de la tabla + `enviada` (enviada_at).
 EDITABLES: frozenset[str] = frozenset((*MANUALES, 'enviada'))
 
@@ -99,6 +118,26 @@ def _cambio_precio(prop: dict[str, Any], historial: list[dict[str, Any]]) -> dic
     return {'precio_anterior': anterior, 'moneda': previa.get('moneda'), 'direccion': direccion}
 
 
+def _texto(prop: dict[str, Any]) -> str:
+    return f"{prop.get('titulo') or ''} {prop.get('descripcion') or ''}"
+
+
+def _destacado(prop: dict[str, Any], label: str) -> str | None:
+    """Valor de un destacado de la ficha (``[{label, value}]``), sin importar mayúsculas."""
+    for d in prop.get('destacados') or []:
+        if isinstance(d, dict) and str(d.get('label') or '').strip().lower() == label:
+            return str(d.get('value') or '').strip().lower()
+    return None
+
+
+def _apto_credito(prop: dict[str, Any]) -> bool:
+    ficha = _destacado(prop, 'apto crédito')
+    if ficha is not None:
+        return ficha.startswith('s')
+    texto = _texto(prop)
+    return bool(_APTO_CREDITO.search(texto)) and not _NO_APTO_CREDITO.search(texto)
+
+
 def resumir(
     prop: dict[str, Any],
     manual: dict[str, Any] | None,
@@ -119,6 +158,10 @@ def resumir(
         'mucho_tiempo': edad is not None and edad > timedelta(days=MUCHO_TIEMPO_DIAS),
         'cambio_precio': _cambio_precio(prop, historial),
         'enviada': bool(prop.get('enviada_at')),
+        'scrapeada': bool(prop.get('fuente')) and prop.get('fuente') != 'manual',
+        'apto_credito': _apto_credito(prop),
+        'en_pozo': bool(_EN_POZO.search(_texto(prop))),
+        'exclusiva': bool(_EXCLUSIVA.search(_texto(prop))),
     }
     for key in MANUALES:
         out[key] = bool((manual or {}).get(key))

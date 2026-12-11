@@ -1,9 +1,17 @@
 import {
+  Award,
+  BadgeCheck,
   Ban,
+  CircleCheck,
+  Construction,
   Eye,
   Footprints,
+  Handshake,
   Hourglass,
+  KeyRound,
+  Landmark,
   Lock,
+  RefreshCw,
   Send,
   Sparkles,
   Star,
@@ -22,21 +30,41 @@ export type CambioPrecio = {
   direccion: 'baja' | 'sube' | null
 }
 
-/** Lo que calcula `app/services/indicadores.py`. Los automáticos (nueva,
- *  mucho_tiempo, cambio_precio) salen del scraper; el resto los marca el usuario. */
+/** Lo que calcula `app/services/indicadores.py`. Los automáticos salen del
+ *  scraper y del texto del aviso; el resto los marca el usuario. */
 export type Indicadores = {
   nueva: boolean
   mucho_tiempo: boolean
   cambio_precio: CambioPrecio | null
+  scrapeada: boolean
+  apto_credito: boolean
+  en_pozo: boolean
+  exclusiva: boolean
   enviada: boolean
   vista: boolean
   visitada: boolean
   favorita: boolean
   descartada: boolean
   reservada: boolean
+  destacada: boolean
+  negociacion: boolean
+  vendida: boolean
+  exclusiva_remax: boolean
 }
 
-export type IndicadorManual = 'vista' | 'visitada' | 'enviada' | 'favorita' | 'descartada' | 'reservada'
+export type IndicadorManual =
+  | 'vista'
+  | 'visitada'
+  | 'enviada'
+  | 'favorita'
+  | 'descartada'
+  | 'reservada'
+  | 'destacada'
+  | 'negociacion'
+  | 'vendida'
+  | 'exclusiva_remax'
+
+export type IndicadorTexto = 'scrapeada' | 'apto_credito' | 'en_pozo' | 'exclusiva'
 
 export type PropertyConIndicadores = Property & { indicadores?: Indicadores }
 
@@ -44,12 +72,24 @@ type Def = { label: string; icon: LucideIcon; className: string }
 
 /** Orden = orden en que se muestran los íconos en la card. */
 export const MANUALES: (Def & { key: IndicadorManual })[] = [
+  { key: 'destacada', label: 'Destacada', icon: Award, className: 'text-amber-500' },
+  { key: 'exclusiva_remax', label: 'Exclusiva RE/MAX', icon: BadgeCheck, className: 'text-red-600' },
+  { key: 'negociacion', label: 'En negociación', icon: Handshake, className: 'text-blue-600' },
+  { key: 'vendida', label: 'Vendida', icon: CircleCheck, className: 'text-emerald-600' },
   { key: 'favorita', label: 'Favorita', icon: Star, className: 'text-yellow-500 fill-yellow-400' },
   { key: 'vista', label: 'Ya vista', icon: Eye, className: 'text-slate-500' },
   { key: 'visitada', label: 'Ya visitada', icon: Footprints, className: 'text-violet-600' },
   { key: 'enviada', label: 'Enviada al cliente', icon: Send, className: 'text-emerald-600' },
   { key: 'descartada', label: 'Descartada', icon: Ban, className: 'text-red-600' },
   { key: 'reservada', label: 'Reservada / no disponible', icon: Lock, className: 'text-orange-600' },
+]
+
+/** Automáticos sin dato propio: el orden es el de la card. */
+export const AUTOMATICOS_TEXTO: (Def & { key: IndicadorTexto })[] = [
+  { key: 'exclusiva', label: 'Exclusiva (lo dice el aviso)', icon: KeyRound, className: 'text-purple-600' },
+  { key: 'apto_credito', label: 'Apto crédito', icon: Landmark, className: 'text-teal-600' },
+  { key: 'en_pozo', label: 'En pozo / preventa', icon: Construction, className: 'text-orange-500' },
+  { key: 'scrapeada', label: 'Scrapeada de un portal', icon: RefreshCw, className: 'text-slate-400' },
 ]
 
 export const NUEVA: Def = { label: 'Nueva (scrapeada hace menos de 7 días)', icon: Sparkles, className: 'text-sky-500' }

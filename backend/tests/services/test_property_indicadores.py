@@ -239,3 +239,41 @@ async def test_adjuntar_with_no_properties_queries_nothing() -> None:
     sb = _FakeSb({})
     await ind.adjuntar(sb, [], now=NOW)
     assert sb.calls == []
+
+
+# ── etiquetas automáticas por fuente y texto del aviso ──────────────────────
+
+def test_scraped_listing_is_scrapeada_and_manual_one_is_not() -> None:
+    assert ind.resumir(_prop(fuente='zonaprop'), None, [], NOW)['scrapeada'] is True
+    assert ind.resumir(_prop(fuente='manual'), None, [], NOW)['scrapeada'] is False
+
+
+def test_apto_credito_from_text_or_ficha_destacados() -> None:
+    assert ind.resumir(_prop(descripcion='Depto APTO CRÉDITO hipotecario'), None, [], NOW)['apto_credito']
+    assert ind.resumir(
+        _prop(destacados=[{'label': 'Apto Crédito', 'value': 'Sí'}]), None, [], NOW,
+    )['apto_credito']
+    assert not ind.resumir(_prop(descripcion='No apto crédito.'), None, [], NOW)['apto_credito']
+    assert not ind.resumir(
+        _prop(destacados=[{'label': 'Apto crédito', 'value': 'No'}]), None, [], NOW,
+    )['apto_credito']
+
+
+def test_en_pozo_from_text() -> None:
+    assert ind.resumir(_prop(titulo='Departamento en pozo'), None, [], NOW)['en_pozo']
+    assert ind.resumir(_prop(descripcion='Preventa, entrega 2028'), None, [], NOW)['en_pozo']
+    assert not ind.resumir(_prop(descripcion='Pozo de luz en el baño'), None, [], NOW)['en_pozo']
+
+
+def test_exclusiva_needs_an_exclusivity_phrase_not_just_the_word() -> None:
+    assert ind.resumir(_prop(descripcion='Venta con exclusividad'), None, [], NOW)['exclusiva']
+    assert ind.resumir(_prop(descripcion='Propiedad en exclusiva'), None, [], NOW)['exclusiva']
+    assert not ind.resumir(_prop(descripcion='Barrio exclusivo, zona exclusiva'), None, [], NOW)['exclusiva']
+
+
+def test_new_manual_labels_come_from_the_manual_row() -> None:
+    manual = {'destacada': True, 'negociacion': True, 'vendida': False, 'exclusiva_remax': True}
+    out = ind.resumir(_prop(), manual, [], NOW)
+    assert (out['destacada'], out['negociacion'], out['vendida'], out['exclusiva_remax']) == (
+        True, True, False, True,
+    )
