@@ -102,3 +102,9 @@ def test_unknown_bedrooms_are_shown_as_unknown_and_never_named_as_the_reason() -
     r = puntuar(SUJETO, comp, radio_m=500)
     assert r['factores']['ambientes']['comp'] == '—'
     assert r['peor'] != 'ambientes'
+
+
+def test_one_bathroom_is_singular() -> None:
+    from app.services.acm_score import _dorm_banos
+    assert _dorm_banos(1, 1) == '1 dorm. y 1 baño'
+    assert _dorm_banos(3, 2) == '3 dorm. y 2 baños'

@@ -61,7 +61,9 @@ def _dormitorios(p: dict[str, Any]) -> float | None:
 def _dorm_banos(dorm: float | None, banos: float | None) -> str:
     if dorm is None:
         return '—'
-    return f'{dorm:.0f} dorm.' + ('' if banos is None else f' y {banos:.0f} baños')
+    if banos is None:
+        return f'{dorm:.0f} dorm.'
+    return f'{dorm:.0f} dorm. y {banos:.0f} {"baño" if round(banos) == 1 else "baños"}'
 
 
 def _total_sujeto(s: dict[str, Any]) -> float | None:
