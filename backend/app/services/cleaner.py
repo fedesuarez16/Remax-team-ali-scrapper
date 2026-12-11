@@ -227,6 +227,28 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+async def _remove_dead_property(sb: Any, property_id: Any) -> None:
+    """Saca del listado un aviso caído.
+
+    Si algún ACM lo eligió como comparable, NO se borra: se marca `baja_at`.
+    El Seguimiento del ACM necesita la fila ("Fuera del mercado" + último
+    precio) y la FK de `acm_comparables` impide borrarla. El listado y el mapa
+    ocultan las filas con `baja_at`, así que para el usuario desaparece igual.
+    """
+    used = await (
+        sb.table('acm_comparables').select('id').eq('property_id', property_id).limit(1).execute()
+    )
+    if used.data:
+        await (
+            sb.table('properties')
+            .update({'baja_at': _now().isoformat()})
+            .eq('id', property_id)
+            .execute()
+        )
+        return
+    await sb.table('properties').delete().eq('id', property_id).execute()
+
+
 # ── corrida completa ─────────────────────────────────────────────────────────
 
 
@@ -305,7 +327,7 @@ async def _process_row(
             deleted.append(snapshot)
             return
         try:
-            await sb.table('properties').delete().eq('id', row['id']).execute()
+            await _remove_dead_property(sb, row['id'])
         except Exception as exc:
             logger.warning('cleaner: no se pudo borrar %s: %s', row.get('id'), exc)
             return
@@ -638,7 +660,7 @@ async def delete_dead_links(
             'motivo': result.reason,
         }
         try:
-            await sb.table('properties').delete().eq('id', row['id']).execute()
+            await _remove_dead_property(sb, row['id'])
         except Exception as exc:
             # Una fila que no se pudo borrar no aborta el resto: el usuario ve
             # qué quedó en pie en vez de un error que tapa lo que sí se borró.

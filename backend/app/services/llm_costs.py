@@ -58,6 +58,10 @@ SEARCH_SCOPES = frozenset({
 # con job_id = NULL.
 SCOPE_COPILOT = 'copilot'                # graphs.copilot.nodes.agent
 
+# ACM — orden de comparables con IA, uno por búsqueda con `?ia=1`. job_id = NULL.
+SCOPE_ACM_ORDEN_IA = 'acm_orden_ia'      # acm_ia.reordenar
+SCOPE_ACM_VALUACION_IA = 'acm_valuacion_ia'  # acm_ia_valuacion.pedir_ajustes
+
 # {model: (usd per 1M input, usd per 1M output)}
 _PRICING: dict[str, tuple[float, float]] = {
     HAIKU_4_5: (1.00, 5.00),

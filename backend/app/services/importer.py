@@ -72,6 +72,12 @@ _FICHA_EXTRACT_TOOL = {
             'expensas': {'type': ['number', 'null']},
             'amenities': {'type': ['array', 'null'], 'items': {'type': 'string'}},
             'm2': {'type': ['number', 'null']},
+            'm2_cubiertos': {
+                'type': ['number', 'null'],
+                'description': 'superficie cubierta; null si la ficha sólo da el total',
+            },
+            'm2_terreno': {'type': ['number', 'null'], 'description': 'superficie del lote'},
+            'dormitorios': {'type': ['integer', 'null']},
             'antiguedad': {'type': ['integer', 'null']},
             'direccion': {'type': ['string', 'null']},
             'descripcion': {'type': ['string', 'null']},
@@ -85,7 +91,8 @@ _FICHA_SYSTEM_PROMPT = (
     'Recibís el texto de la ficha de UNA propiedad publicada en un portal '
     '(Zonaprop, Argenprop, MercadoLibre, Remax, la web de una inmobiliaria, etc.). '
     'Extraé los datos de esa propiedad: precio, moneda, operación, tipo, ambientes, '
-    'baños, m², dirección y una descripción completa y atractiva basada en el texto. '
+    'dormitorios, baños, m² (total, cubiertos y de terreno por separado), dirección '
+    'y una descripción completa y atractiva basada en el texto. '
     'Si la página no corresponde a una propiedad puntual (es un listado, una home o '
     'una página de error), devolvé encontrada=false.'
 )
@@ -426,6 +433,7 @@ async def import_property_from_url(sb: Any, url: str) -> dict[str, Any]:
         piso=data.get('piso'),
         expensas=data.get('expensas'),
         m2_total=data.get('m2'),
+        m2_cubiertos=data.get('m2_cubiertos'),
         antiguedad=data.get('antiguedad'),
         amenities=data.get('amenities') or [],
         imagenes=images if is_zonaprop_url(url) else images[:_MAX_IMAGENES],
@@ -433,7 +441,10 @@ async def import_property_from_url(sb: Any, url: str) -> dict[str, Any]:
         url_origen=url,
         confianza_extraccion=min(1.0, filled / 6),
     )
-    res = await sb.table('properties').insert(prop.model_dump()).execute()
+    # Columnas de `properties` que NormalizedProperty no modela (los scrapers
+    # no las traen): se mandan sólo si la ficha las dice.
+    extra = {k: data[k] for k in ('dormitorios', 'm2_terreno') if data.get(k) is not None}
+    res = await sb.table('properties').insert({**prop.model_dump(), **extra}).execute()
     if not res.data:
         raise RuntimeError('No se pudo guardar la propiedad')
     return {

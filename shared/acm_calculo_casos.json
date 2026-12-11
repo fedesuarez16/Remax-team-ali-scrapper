@@ -1,0 +1,76 @@
+{
+  "_doc": "Casos del cálculo de homogeneización del ACM. Los corre pytest contra la versión Python (backend/app/services/acm_calculo.py) y contra la TypeScript (frontend/lib/acmCalculo.ts): las dos tienen que dar EXACTAMENTE esto.",
+  "casos": [
+    {
+      "nombre": "caso obligatorio de la spec",
+      "entrada": {
+        "propiedad": {"m2_cubiertos": 80, "m2_semicubiertos": 0, "m2_descubiertos": 0},
+        "k_semi": 0, "k_desc": 0, "descuento_general": 0,
+        "comparables": [
+          {"id": "c1", "precio": 185000, "m2_cubiertos": 100, "descuento": 0.10,
+           "c_sup": 1.05, "c_terreno": 1.02, "c_dorm": 0.95, "c_antig": 1.10, "peso": 0.5},
+          {"id": "c2", "precio": 155000, "m2_cubiertos": 130, "descuento": 0.05,
+           "c_sup": 1.10, "c_terreno": 1.05, "c_dorm": 0.95, "c_antig": 1.00, "peso": 1}
+        ]
+      },
+      "esperado": {
+        "usd_m2_hom": {"c1": 1863, "c2": 1243},
+        "usd_m2_final": 1450, "valor": 116000, "confianza": "baja",
+        "rango": [100000, 139000],
+        "escenarios": {"aspiracional": 145000, "mercado": 125000, "rapida": 115000}
+      }
+    },
+    {
+      "nombre": "ponderación de semicubierta, descuento general y excluidos",
+      "entrada": {
+        "propiedad": {"m2_cubiertos": 90, "m2_semicubiertos": 20, "m2_descubiertos": 40},
+        "k_semi": 0.5, "k_desc": 0.25, "descuento_general": 0.08,
+        "comparables": [
+          {"id": "a", "precio": 120000, "m2_cubiertos": 80, "m2_semicubiertos": 10, "m2_descubiertos": 20},
+          {"id": "b", "precio": 150000, "m2_cubiertos": 100, "descuento": 0.03, "c_sup": 0.97},
+          {"id": "c", "precio": 140000, "m2_cubiertos": 95, "c_antig": 1.05, "peso": 2},
+          {"id": "fuera", "precio": 900000, "m2_cubiertos": 50, "incluido": false},
+          {"id": "sin_precio", "precio": null, "m2_cubiertos": 70}
+        ]
+      },
+      "esperado": {
+        "usd_m2_hom": {"a": 1227, "b": 1411, "c": 1424, "fuera": 16560, "sin_precio": null},
+        "usd_m2_final": 1371, "valor": 151000, "confianza": "media",
+        "rango": [136000, 169000],
+        "escenarios": {"aspiracional": 190000, "mercado": 160000, "rapida": 150000}
+      }
+    },
+    {
+      "nombre": "cinco comparables parejos: confianza alta",
+      "entrada": {
+        "propiedad": {"m2_cubiertos": 100},
+        "k_semi": 0, "k_desc": 0, "descuento_general": 0,
+        "comparables": [
+          {"id": "1", "precio": 200000, "m2_cubiertos": 100},
+          {"id": "2", "precio": 210000, "m2_cubiertos": 100},
+          {"id": "3", "precio": 190000, "m2_cubiertos": 100},
+          {"id": "4", "precio": 205000, "m2_cubiertos": 100},
+          {"id": "5", "precio": 195000, "m2_cubiertos": 100}
+        ]
+      },
+      "esperado": {
+        "usd_m2_hom": {"1": 2000, "2": 2100, "3": 1900, "4": 2050, "5": 1950},
+        "usd_m2_final": 2000, "valor": 200000, "confianza": "alta",
+        "rango": [188000, 216000],
+        "escenarios": {"aspiracional": 250000, "mercado": 215000, "rapida": 200000}
+      }
+    },
+    {
+      "nombre": "sin comparables incluidos no hay valor",
+      "entrada": {
+        "propiedad": {"m2_cubiertos": 80},
+        "k_semi": 0, "k_desc": 0, "descuento_general": 0,
+        "comparables": [{"id": "x", "precio": 100000, "m2_cubiertos": 80, "incluido": false}]
+      },
+      "esperado": {
+        "usd_m2_hom": {"x": 1250},
+        "usd_m2_final": null, "valor": null, "confianza": null, "rango": null, "escenarios": null
+      }
+    }
+  ]
+}
