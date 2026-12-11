@@ -165,3 +165,14 @@ async def test_listing_hides_rows_replaced_by_a_newer_scrape() -> None:
 
     assert resp.status_code == 200
     assert ('is', 'reemplazada_at', 'null') in fake_sb.calls
+
+
+async def test_listing_hides_rows_kept_only_as_acm_dada_de_baja() -> None:
+    # El limpiador no borra un aviso caído que un ACM usa: lo marca `baja_at`.
+    # Para el listado tiene que desaparecer igual que si se hubiera borrado.
+    fake_sb = _FakeSupabase()
+    async with _client(fake_sb) as client:
+        resp = await client.get('/properties')
+
+    assert resp.status_code == 200
+    assert ('is', 'baja_at', 'null') in fake_sb.calls

@@ -374,6 +374,51 @@ _state: dict[str, Any] = {
 }
 
 
+# Job drains: job_id → "dirty" (a kick arrived mid-drain, so look once more).
+_draining: dict[str, bool] = {}
+DRAIN_POLL_SECONDS = 5.0
+DRAIN_BATCH = 500
+# Upper bound on productive passes per drain (~10k rows) — a guard, not a quota.
+DRAIN_MAX_PASSES = 20
+
+
+async def geocode_job(sb: Any, job_id: str) -> None:
+    """Geocode EVERY pending row of one search, pass after pass.
+
+    A single `run_backfill` covers at most ``limit`` rows and is a no-op while
+    another run holds the lock, so one kick per search left most of its rows
+    untouched. This waits for the lock, repeats until a pass finds nothing
+    pending, and stops on sustained throttling. A kick for a job that is
+    already draining only marks it dirty: rows linked meanwhile get one more
+    pass, and two drains of the same job never run in parallel. Background-safe:
+    it never raises.
+    """
+    if job_id in _draining:
+        _draining[job_id] = True
+        return
+    _draining[job_id] = False
+    try:
+        passes = 0
+        while passes < DRAIN_MAX_PASSES:
+            state = await run_backfill(sb, job_id=job_id, limit=DRAIN_BATCH)
+            if state.get('skipped'):
+                await asyncio.sleep(DRAIN_POLL_SECONDS)
+                continue
+            if state.get('aborted'):
+                logger.warning('geocode_job %s stopped: %s', job_id, state['aborted'])
+                return
+            passes += 1
+            if state.get('processed'):
+                continue
+            if not _draining[job_id]:
+                return
+            _draining[job_id] = False
+    except Exception:
+        logger.exception('geocode_job %s failed', job_id)
+    finally:
+        _draining.pop(job_id, None)
+
+
 def backfill_state() -> dict[str, Any]:
     """Return a copy of the current/last backfill job state."""
     return dict(_state)
@@ -458,12 +503,18 @@ async def _backfill_table(
     """Geocode one table's pending rows; returns an abort reason on sustained throttling."""
     if job_id:
         columns = f'{select},lat,lng,geocoded_at'
-        linked = await sb.table('search_property_results').select(
-            f'properties({columns})'
-        ).eq('job_id', job_id).order('property_id').limit(limit).execute()
-        direct = await sb.table(table).select(columns).eq(
-            'scraping_job_id', job_id,
-        ).order('id').limit(limit).execute()
+        linked_q = sb.table('search_property_results').select(
+            f'properties!inner({columns})'
+        ).eq('job_id', job_id)
+        direct_q = sb.table(table).select(columns).eq('scraping_job_id', job_id)
+        if not recheck:
+            # Filter BEFORE `limit`: a page of already-located rows would
+            # otherwise hide every pending row of a large search.
+            pending = 'lat' if force else 'geocoded_at'
+            linked_q = linked_q.is_(f'properties.{pending}', 'null')
+            direct_q = direct_q.is_(pending, 'null')
+        linked = await linked_q.order('property_id').limit(limit).execute()
+        direct = await direct_q.order('id').limit(limit).execute()
         candidates = [r['properties'] for r in (linked.data or []) if r.get('properties')]
         candidates.extend(direct.data or [])
         unique = {r['id']: r for r in candidates}

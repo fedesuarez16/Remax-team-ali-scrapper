@@ -69,3 +69,20 @@ async def test_map_queries_skip_replaced_rows() -> None:
     assert queries, 'no properties query issued'
     for filters in queries:
         assert ('reemplazada_at', 'null') in filters
+
+
+async def test_map_queries_skip_dada_de_baja_rows() -> None:
+    from app.api.v1 import properties
+
+    app = FastAPI()
+    app.include_router(properties.router, prefix='/properties')
+    sb = _FakeSupabase()
+    app.state.supabase = sb
+    async with AsyncClient(transport=ASGITransport(app=app), base_url='http://t') as c:
+        resp = await c.get('/properties/map')
+
+    assert 'error' not in resp.json(), resp.json().get('error')
+    queries = [filters for table, filters in sb.log if table == 'properties']
+    assert queries, 'no properties query issued'
+    for filters in queries:
+        assert ('baja_at', 'null') in filters

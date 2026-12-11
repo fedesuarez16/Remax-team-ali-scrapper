@@ -203,7 +203,7 @@ async def _probe_first_hit(
     A `localidad` answer is never returned early; the last form's answer is,
     so the note the operator reads describes the narrowest attempt.
     """
-    answer = _localidad('sin intentos')
+    answer: dict[Any, Any] = _localidad('sin intentos')
     for forma in formas:
         answer = await probe(forma, identity, localidad_slug)
         if answer['strategy'] == 'native':

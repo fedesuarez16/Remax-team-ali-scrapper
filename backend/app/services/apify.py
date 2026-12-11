@@ -607,7 +607,20 @@ def _norm_zonaprop_posting(posting: Mapping[str, Any]) -> RawProperty | None:
         # Site-relative in the payload; a relative `url_origen` would break
         # dedup and every link the UI renders.
         url_origen=f'{_ZP_BASE}{url}' if url.startswith('/') else (url or None),
+        raw=_zp_published_point(loc),
     )
+
+
+def _zp_published_point(loc: Mapping[str, Any]) -> dict[str, float]:
+    """The listing's own point — only when ZonaProp calls the address EXACT;
+    an approximate or hidden address must not become a precise pin."""
+    if ((loc.get('address') or {}).get('visibility')) != 'EXACT':
+        return {}
+    geo = ((loc.get('postingGeolocation') or {}).get('geolocation')) or {}
+    lat, lng = geo.get('latitude'), geo.get('longitude')
+    if lat is None or lng is None:
+        return {}
+    return {'latitude': lat, 'longitude': lng}
 
 
 _ZP_URL_SLUG = {
@@ -2534,8 +2547,8 @@ def _norm_mudafy(pub: dict[str, Any]) -> RawProperty | None:
         descripcion=str(pub.get('description') or '') or None,
         direccion=direccion,
         precio=float(amount) if isinstance(amount, (int, float)) and amount else None,
-        moneda=str(price.get('currency') or 'USD'),
-        tipo_propiedad=_MUDAFY_KIND.get(kind, 'otro'),
+        moneda=str(price.get('currency') or 'USD'),  # type: ignore[arg-type]
+        tipo_propiedad=_MUDAFY_KIND.get(kind, 'otro'),  # type: ignore[arg-type]
         ambientes=_int(rooms.get('total_count')),
         banos=_int(rooms.get('bathrooms')),
         # `garages: 0` is real data (no parking), unlike a missing key.
@@ -4044,7 +4057,7 @@ def es_casco_la_plata(direccion: str | None) -> bool:
     """
     if not (direccion or '').strip():
         return False
-    slug = _slugify(direccion)
+    slug = _slugify(direccion or '')
 
     # El discriminador MÁS FUERTE, y el que primero se me pasó: la dirección
     # nombra su localidad. City Bell y Gonnet también tienen calles 14 y 19, así
@@ -4054,7 +4067,7 @@ def es_casco_la_plata(direccion: str | None) -> bool:
         return False
 
     coords: set[int] = set()
-    for bruto in _CALLE_RE.findall(direccion):
+    for bruto in _CALLE_RE.findall(direccion or ''):
         n = int(bruto)
         if n in _CASCO_CALLES:
             coords.add(n)
@@ -4240,7 +4253,7 @@ _FOREIGN_CONTAINER_PATTERNS = (
 # colaban el logo del portal, el sello de data fiscal y el QR de registro.
 # Se podan por TAG, nunca por clase: un `div.gallery-header` es parte de la
 # ficha y llevárselo puesto sería cambiar un bug por otro peor.
-_CHROME_TAGS = ('header', 'footer', 'nav')
+_CHROME_TAGS: tuple[str, ...] = ('header', 'footer', 'nav')
 
 # `style="background: center url(...)"`. El visor de Argenprop no usa <img>:
 # sin esto la ficha queda con UNA foto (la del og:image) aunque el DOM traiga 5.
@@ -4346,7 +4359,7 @@ def _extract_images_from_html(html: str, base: str, anchor_to_og: bool = False) 
             _add_img(raw)
 
     for img in soup.find_all('img'):
-        srcset = img.get('srcset') or img.get('data-srcset') or ''
+        srcset = str(img.get('srcset') or img.get('data-srcset') or '')
         srcset_url = srcset.split(',')[-1].strip().split(' ')[0] if srcset else ''
         for raw in (
             img.get('data-src'), img.get('data-lazy-src'), img.get('data-original'),
@@ -5038,6 +5051,8 @@ class ApifyService(BaseApifyService):
         from app.services.alberto_dacal import scrape_alberto_dacal
         from app.services.prado import scrape_prado
         from app.services.yacoub import scrape_yacoub
+        from app.services.inmovar import scrape_inmovar
+        from app.services.camiglia import scrape_camiglia
 
         registered = source_by_id(source)
         if registered and registered.adapter == 'tokko':
@@ -5059,6 +5074,10 @@ class ApifyService(BaseApifyService):
             return await scrape_yacoub(registered, filters, on_progress)
         if registered and registered.adapter == 'prado':
             return await scrape_prado(registered, filters, on_progress)
+        if registered and registered.adapter == 'inmovar':
+            return await scrape_inmovar(registered, filters, on_progress)
+        if registered and registered.adapter == 'camiglia':
+            return await scrape_camiglia(registered, filters, on_progress)
 
         if source == 'mercadolibre':
             return await _scrape_mercadolibre(filters, on_progress)

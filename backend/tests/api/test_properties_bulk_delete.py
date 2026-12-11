@@ -116,3 +116,29 @@ async def test_bulk_delete_surfaces_supabase_failures_without_crashing() -> None
     body = resp.json()
     assert body['deleted'] == 0
     assert 'supabase caído' in body['error']
+
+
+class _AcmFkSupabase(_FakeSupabase):
+    """Postgres rechaza el borrado: la propiedad es comparable de un ACM."""
+
+    def table(self, name: str) -> Any:
+        query = super().table(name)
+
+        async def fk_error() -> _Res:
+            raise RuntimeError(
+                'update or delete on table "properties" violates foreign key constraint '
+                '"acm_comparables_property_id_fkey" on table "acm_comparables"'
+            )
+
+        query.execute = fk_error  # type: ignore[method-assign]
+        return query
+
+
+async def test_bulk_delete_explains_a_property_used_by_an_acm() -> None:
+    async with _client(_AcmFkSupabase()) as client:
+        resp = await client.post('/properties/bulk-delete', json={'ids': ['a']})
+
+    body = resp.json()
+    assert body['deleted'] == 0
+    assert 'ACM' in body['error']
+    assert 'foreign key' not in body['error']

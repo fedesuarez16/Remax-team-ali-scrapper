@@ -5,7 +5,7 @@ import logging
 import re
 from collections import Counter
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, cast
 
 from anthropic import AsyncAnthropic
 from langchain_core.callbacks.manager import adispatch_custom_event
@@ -14,7 +14,9 @@ from langgraph.types import Send, interrupt
 
 from app.core.config import settings
 from app.core.database import chunk_for_in_filter
-from app.models.property import Agency, NormalizedProperty, RawProperty, ScrapingFilters
+from app.models.property import (
+    Agency, NormalizedProperty, RawProperty, ScrapingFilters, TipoPropiedad,
+)
 from app.graphs.extraction.state import ScrapingState
 from app.graphs.extraction.tools import (
     EXTRACT_FILTERS_TOOL, INSTAGRAM_EXTRACT_TOOL, INSTAGRAM_SYSTEM_PROMPT, SYSTEM_PROMPT,
@@ -209,7 +211,14 @@ async def parse_query(state: ScrapingState, config: RunnableConfig) -> dict[str,
         job_id=state.get('job_id'),
     )
 
+    # A barrio picked from the catalogue IS the zona: the text only has to say
+    # what is wanted, and may say nothing at all ("todo lo que haya").
+    # `route_after_parse` fans out on the barrio, never on `filters.zonas`.
+    barrio_elegido = bool(state.get('barrios_cerrados'))
+
     tool_use = next((b for b in msg.content if b.type == 'tool_use'), None)
+    if tool_use is None and barrio_elegido:
+        return {'clarification_needed': False, 'filters': ScrapingFilters()}
     if tool_use is None:
         await adispatch_custom_event('clarification', {
             'event': 'clarification',
@@ -218,6 +227,14 @@ async def parse_query(state: ScrapingState, config: RunnableConfig) -> dict[str,
         return {'clarification_needed': True, 'filters': None}
 
     filters = ScrapingFilters(**tool_use.input)
+    if barrio_elegido:
+        # Each barrio branch already keeps only listings that name the barrio;
+        # a text zona left here would demote, in `_matches_filters`, the ones
+        # whose `direccion` happens to omit it.
+        return {
+            'clarification_needed': False,
+            'filters': filters.model_copy(update={'zona': None, 'zonas': []}),
+        }
     if not filters.zonas and filters.zona:
         filters.zonas = [filters.zona]
     if not filters.zonas:
@@ -363,7 +380,7 @@ def route_after_parse(state: ScrapingState) -> str | list[Any]:
     # ADR-1), else per-barrio exactly as before (chat path / legacy callers).
     fanout_units = (
         [] if barrios
-        else localidades or filters.zonas or ([filters.zona] if filters.zona else [])
+        else localidades or filters.zonas or ([filters.zona] if filters.zona else [])  # type: ignore[union-attr]
     )
 
     # The user's pre-search pick narrows what the deployment already allows —
@@ -396,7 +413,7 @@ def route_after_parse(state: ScrapingState) -> str | list[Any]:
         # `localidades` is cleared explicitly: every portal resolver reads it
         # AHEAD of `zona`, so a leftover localidad would quietly re-widen the
         # branch back to the thing the barrio was chosen instead of.
-        bfilters = filters.model_copy(update={
+        bfilters = filters.model_copy(update={  # type: ignore[union-attr]
             'zona': zona, 'localidades': [], 'barrio_aliases': list(aliases),
             'barrio_portal_refs': portal_refs,
         })
@@ -411,9 +428,9 @@ def route_after_parse(state: ScrapingState) -> str | list[Any]:
             # (ADR-1: set(zonas) | set(localidades) | {zona}) — `localidades` is
             # scoped to THIS branch's own localidad only (spec Open Question 2:
             # no cross-localidad guard leakage in multi-localidad polygons).
-            zfilters = filters.model_copy(update={'zona': unit, 'localidades': [unit]})
+            zfilters = filters.model_copy(update={'zona': unit, 'localidades': [unit]})  # type: ignore[union-attr]
         else:
-            zfilters = filters.model_copy(update={'zona': unit})
+            zfilters = filters.model_copy(update={'zona': unit})  # type: ignore[union-attr]
         for src in sources:
             sends.append(Send('run_portal_scraper', {'__source': src, 'filters': zfilters, 'job_id': job_id}))
         if descubrir_agencias and not settings.SCRAPE_ZONAPROP_ONLY and not settings.APIFY_DISABLED:
@@ -567,13 +584,13 @@ _TIPO_PROP_ALIASES: dict[str, str] = {
 }
 
 
-def _normalize_tipo_propiedad(valor: str | None) -> str:
+def _normalize_tipo_propiedad(valor: str | None) -> TipoPropiedad:
     if not valor:
         return 'otro'
     v = valor.strip().lower()
     if v in _VALID_TIPOS:
-        return v
-    return _TIPO_PROP_ALIASES.get(v, 'otro')
+        return cast(TipoPropiedad, v)
+    return cast(TipoPropiedad, _TIPO_PROP_ALIASES.get(v, 'otro'))
 
 
 def normalize_properties(state: ScrapingState) -> dict[str, Any]:
@@ -586,6 +603,7 @@ def normalize_properties(state: ScrapingState) -> dict[str, Any]:
         if r.fuente in {
             'remax', 'remaxroble', 'urquiza', 'kwsuma', 'mauroperri', 'keymex',
             'dacalbr', 'albertodacal', 'doorotero', 'oterorossilp', 'pabloamado',
+            'zonaprop',
         }:
             point = valid_coordinates(r.raw.get('latitude'), r.raw.get('longitude'))
             viewbox = _viewbox_for_properties({'direccion': r.direccion, 'titulo': r.titulo})
@@ -896,6 +914,40 @@ def _dedup_triple(
     return (direccion, float(precio) if precio is not None else None, tipo_operacion)
 
 
+async def _fill_missing_coordinates(sb: Any, props: list[NormalizedProperty]) -> None:
+    """Write a portal-published point onto stored rows that have none.
+
+    Same hole as `_fill_missing_images`: the insert-ignore upsert discards a
+    re-scrape's coordinates for a row first stored without them. Writes ONLY
+    where `lat` is still null, so a stored or curated point is never moved.
+    Setting `geocoded_at` keeps the geocoding drain from spending Nominatim
+    budget on it. Best-effort: a failure here must not fail the run.
+    """
+    published = {
+        p.url_origen: (p.lat, p.lng)
+        for p in props if p.url_origen and p.lat is not None and p.lng is not None
+    }
+    if sb is None or not published:
+        return
+    try:
+        rows: list[dict[str, Any]] = []
+        for chunk in chunk_for_in_filter(list(published)):
+            res = await sb.table('properties').select('id,url_origen').in_(
+                'url_origen', chunk,
+            ).is_('lat', 'null').execute()
+            rows.extend(res.data or [])
+        now = datetime.now(timezone.utc).isoformat()
+        for row in rows:
+            point = published.get(row.get('url_origen') or '')
+            if not point:
+                continue
+            await sb.table('properties').update(
+                {'lat': point[0], 'lng': point[1], 'geocoded_at': now},
+            ).eq('id', row['id']).is_('lat', 'null').execute()
+    except Exception as exc:
+        logging.getLogger(__name__).warning('_fill_missing_coordinates failed: %s', exc)
+
+
 # Portals whose search card stores only thumbnails while the scraper now fetches
 # the listing's full gallery. Scoped on purpose: elsewhere a short gallery may be
 # the ficha editor's curation, and a re-scrape must never undo that.
@@ -970,6 +1022,40 @@ def _dedup_row_key(row: dict[str, Any]) -> tuple[Any, ...]:
     return (row['direccion'], row['precio'], row['tipo_operacion'], row['url_origen'])
 
 
+async def _insert_rows(sb: Any, rows: list[dict[str, Any]]) -> bool:
+    """One insert-ignore request. False when Postgres rejected it."""
+    try:
+        # insert-ignore: existing rows keep whatever the ficha editor curated.
+        # `_fill_missing_images` then covers the rows that have no gallery yet.
+        await sb.table('properties').upsert(
+            rows,
+            on_conflict='direccion,precio,tipo_operacion,url_origen',
+            ignore_duplicates=True,
+        ).execute()
+    except Exception as exc:
+        _log.debug('property upsert rejected %d rows: %s', len(rows), exc)
+        return False
+    return True
+
+
+async def _insert_isolating_failures(
+    sb: Any, data: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Write what can be written; return the rows Postgres refused."""
+    by_fuente: dict[str, list[dict[str, Any]]] = {}
+    for row in data:
+        by_fuente.setdefault(row['fuente'], []).append(row)
+
+    rejected: list[dict[str, Any]] = []
+    for rows in by_fuente.values():
+        if await _insert_rows(sb, rows):
+            continue
+        for row in rows:
+            if not await _insert_rows(sb, [row]):
+                rejected.append(row)
+    return rejected
+
+
 async def _upsert_properties(sb: Any, props: list[NormalizedProperty], job_id: str | None) -> None:
     if sb is None or not props:
         return
@@ -995,28 +1081,28 @@ async def _upsert_properties(sb: Any, props: list[NormalizedProperty], job_id: s
             len(data), len(keys), len(data) - len(keys), ', '.join(worst),
         )
 
-    try:
-        # insert-ignore: existing rows keep whatever the ficha editor curated.
-        # `_fill_missing_images` then covers the rows that have no gallery yet.
-        await sb.table('properties').upsert(
-            data,
-            on_conflict='direccion,precio,tipo_operacion,url_origen',
-            ignore_duplicates=True,
-        ).execute()
-    except Exception:
-        import logging
-        logging.getLogger(__name__).exception('property upsert failed (%d rows, job %s)', len(data), job_id)
-        return
+    if not await _insert_rows(sb, data):
+        # Postgres rejects the WHOLE statement for one bad row, so a single
+        # source the schema doesn't accept used to wipe every other source's
+        # listings out of the search. Retry by source, then row by row inside
+        # the failing sources, so only the offending rows are lost.
+        rejected = await _insert_isolating_failures(sb, data)
+        if rejected:
+            _log.warning(
+                'property upsert rechazó %d de %d filas (job %s) fuentes=[%s]',
+                len(rejected), len(data), job_id,
+                ', '.join(f'{f}:{n}' for f, n in Counter(r['fuente'] for r in rejected).items()),
+            )
 
     await _fill_missing_images(sb, props)
+    await _fill_missing_coordinates(sb, props)
 
-    # Best-effort geocoding of newly ingested rows — fire-and-forget so it never
-    # delays the SSE `done` event or fails the scraping run. The backfill lock
-    # makes concurrent kicks (multiple save_* calls in flight) a no-op, and the
-    # `properties` query orders newest-first, so a generous limit here covers a
-    # typical search's whole batch in the one run that actually executes.
-    from app.services.geocode import run_backfill
-    asyncio.ensure_future(run_backfill(sb, limit=150))
+    # A search's rows are geocoded from `_link_job_properties`, scoped to the
+    # job — only rows that belong to no search fall back to the global pass.
+    if job_id:
+        return
+    from app.services import geocode
+    asyncio.ensure_future(geocode.run_backfill(sb, limit=150))
 
 
 async def _link_job_properties(
@@ -1070,7 +1156,7 @@ async def _link_job_properties(
                 ).in_('direccion', chunk).execute()
                 priced_rows.extend(res.data or [])
             priced_triples = {
-                (p.direccion, float(p.precio), p.tipo_operacion)
+                (p.direccion, float(p.precio), p.tipo_operacion)  # type: ignore[arg-type]
                 for p in priced
             }
             for row in priced_rows:
@@ -1110,6 +1196,10 @@ async def _link_job_properties(
             await sb.table('search_property_results').upsert(
                 bare, on_conflict='job_id,property_id', ignore_duplicates=True
             ).execute()
+        # Fire-and-forget: never delays the SSE `done` event. Reused rows only
+        # join the job here, so the drain starts after linking, not at upsert.
+        from app.services import geocode
+        asyncio.ensure_future(geocode.geocode_job(sb, job_id))
     except Exception as exc:
         import logging
         logging.getLogger(__name__).warning('_link_job_properties failed: %s', exc)
@@ -1681,7 +1771,7 @@ async def _extract_page_properties(
     if not tool_use:
         return []
 
-    page_images: list[str] = page.get('images') or []
+    page_images: list[str] = page.get('images') or []  # type: ignore[assignment]
     page_props: list[NormalizedProperty] = []
 
     for prop in (tool_use.input.get('propiedades') or []):
@@ -1709,7 +1799,7 @@ async def _extract_page_properties(
                 expensas=_llm_float(prop.get('expensas')),
                 amenities=prop.get('amenities') or [],
                 m2_total=_llm_float(prop.get('m2')),
-                fuente=page.get('source_id') or 'googlemaps',
+                fuente=page.get('source_id') or 'googlemaps',  # type: ignore[arg-type]
                 url_origen=prop.get('url_ficha') or page.get('url'),
                 confianza_extraccion=confianza,
             ))
@@ -1869,13 +1959,13 @@ async def extract_website_properties_llm(state: ScrapingState, config: RunnableC
 
         galleries: dict[str, list[str]] = {
             u: gal
-            for u, gal in await asyncio.gather(*(_portal(u) for u in ficha_urls))
+            for u, gal in await asyncio.gather(*(_portal(u) for u in ficha_urls))  # type: ignore[arg-type]
             if gal
         }
         rest = [u for u in ficha_urls if u not in galleries]
         if rest:
             try:
-                galleries.update(await harvest_page_images(rest))
+                galleries.update(await harvest_page_images(rest))  # type: ignore[arg-type]
             except Exception:
                 pass
         for p in pending:

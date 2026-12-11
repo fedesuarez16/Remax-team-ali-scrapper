@@ -33,6 +33,9 @@ const LABEL: Record<string, string> = {
   menachocanale: 'Menacho Canale',
   matiasgalan: 'Matias Galan Propiedades',
   gesino: 'Gesino Propiedades',
+  manassero: 'Manassero Propiedades',
+  camiglia: 'Camiglia Propiedades',
+  grupourbano: 'Grupo Urbano Bertoia',
   inmobusqueda: 'InmoBúsqueda',
   extraccion: 'Analizando páginas',
 }

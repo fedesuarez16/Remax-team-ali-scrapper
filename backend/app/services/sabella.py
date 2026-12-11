@@ -115,8 +115,8 @@ def parse_card(card: Tag, source: SearchSource) -> RawProperty | None:
     return RawProperty(
         fuente=source.id,
         titulo=title or None,
-        descripcion=(card.select_one('.property-content > p').get_text(' ', strip=True)
-                     if card.select_one('.property-content > p') else None),
+        descripcion=(texto.get_text(' ', strip=True)
+                     if (texto := card.select_one('.property-content > p')) else None),
         direccion=address_block.get_text(' ', strip=True),
         precio=_number(price_text),
         moneda=currency,

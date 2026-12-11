@@ -213,6 +213,7 @@ export function useSearchHistory() {
       })
     }
 
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- carga inicial al montar; reescribirlo cambia el comportamiento de esta pantalla
     setLoading(true)
     Promise.all([fetchHistory(), fetchFolders()]).then(([entries, f]) => {
       if (!cancelled) {

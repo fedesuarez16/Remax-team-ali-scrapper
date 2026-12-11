@@ -79,6 +79,9 @@ export const FUENTES = [
   { value: 'menachocanale', label: 'Menacho Canale' },
   { value: 'matiasgalan', label: 'Matias Galan Propiedades' },
   { value: 'gesino', label: 'Gesino Propiedades' },
+  { value: 'manassero', label: 'Manassero Propiedades' },
+  { value: 'camiglia', label: 'Camiglia Propiedades' },
+  { value: 'grupourbano', label: 'Grupo Urbano Bertoia' },
   { value: 'googlemaps', label: 'Sitios web' },
 ]
 

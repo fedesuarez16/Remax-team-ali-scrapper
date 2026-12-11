@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Any
+from typing import Any, cast
 
 from anthropic import AsyncAnthropic
 
@@ -223,7 +223,7 @@ def _parse_criteria_heuristic(query: str) -> MatchCriteria:
 
     return MatchCriteria(
         zonas=zonas,
-        tipos_propiedad=tipos,
+        tipos_propiedad=cast(Any, tipos),
         precio_max=precio_max,
         ambientes_min=amb_min,
         amenities_required=amenities,
@@ -242,7 +242,7 @@ async def _parse_criteria(
     even when tool-use parsing fails and the heuristic takes over.
     """
     try:
-        msg = await _client.messages.create(
+        msg = await _client.messages.create(  # type: ignore[call-overload]
             model=MODEL,
             max_tokens=512,
             system=_SYSTEM_PROMPT,
@@ -320,7 +320,7 @@ async def match_properties(query: str, supabase: Any) -> dict[str, Any]:
                 'match_reasons': reasons,
             })
 
-    scored.sort(key=lambda x: x['score'], reverse=True)
+    scored.sort(key=lambda x: cast(float, x['score']), reverse=True)
 
     return {
         'criteria': criteria.model_dump(),

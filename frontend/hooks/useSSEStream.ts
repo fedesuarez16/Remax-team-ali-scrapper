@@ -247,7 +247,10 @@ export function useSSEStream() {
     localidades?: string[],
     // Where to scrape, picked before submit. Omitted → backend default
     // (every portal + all inmobiliarias), i.e. the pre-selector behaviour.
-    sourceSelection?: SourceSelection
+    sourceSelection?: SourceSelection,
+    // Ids from the barrios cerrados catalogue. Present → the backend searches
+    // these gated communities instead of the zona named in `query`.
+    barriosCerrados?: string[]
   ) => {
     setMessages((p) => [...p, { id: crypto.randomUUID(), type: 'user', text: query }])
     setIsStreaming(true)
@@ -264,6 +267,9 @@ export function useSSEStream() {
           ...(polygon ? { polygon } : {}),
           ...(localidades && localidades.length > 0 ? { localidades } : {}),
           ...(sourceSelection ? { source_selection: sourceSelection } : {}),
+          ...(barriosCerrados && barriosCerrados.length > 0
+            ? { barrios_cerrados: barriosCerrados }
+            : {}),
         }),
       })
       const data = await res.json()

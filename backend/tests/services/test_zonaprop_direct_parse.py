@@ -128,3 +128,22 @@ class TestPaging:
 
     def test_a_missing_paging_block_is_not_a_crash(self):
         assert _zonaprop_paging({'listStore': {}}) == {}
+
+
+class TestPublishedLocation:
+    """ZonaProp publishes the listing's point in the list payload; geocoding
+    those rows through Nominatim was wasted rate budget (and mostly failed)."""
+
+    def test_an_exact_address_carries_its_published_point(self):
+        prop = _norm_zonaprop_posting(_by_id('59792482'))
+        assert (prop.raw['latitude'], prop.raw['longitude']) == (-34.89792957, -58.0960773411)
+
+    def test_a_point_the_portal_does_not_call_exact_is_dropped(self):
+        p = json.loads(json.dumps(_by_id('59792482')))
+        p['postingLocation']['address']['visibility'] = 'APPROXIMATE'
+        assert 'latitude' not in _norm_zonaprop_posting(p).raw
+
+    def test_a_posting_without_geolocation_has_no_point(self):
+        p = json.loads(json.dumps(_by_id('59792482')))
+        p['postingLocation']['postingGeolocation'] = None
+        assert 'latitude' not in _norm_zonaprop_posting(p).raw

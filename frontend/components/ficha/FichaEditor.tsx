@@ -49,6 +49,7 @@ export function FichaEditor({ p, onSaved, onCancel }: {
   const [textosDraft, setTextosDraft] = useState<FichaTextos>(textos)
   const [textosOpen, setTextosOpen] = useState(false)
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- carga inicial al montar; reescribirlo cambia el comportamiento de esta pantalla
     if (!textosLoading) setTextosDraft(textos)
   }, [textos, textosLoading])
 

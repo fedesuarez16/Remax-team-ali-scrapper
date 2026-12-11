@@ -102,6 +102,7 @@ async def list_properties(
             sb.table('properties')
             .select('*', count='exact')
             .is_('reemplazada_at', 'null')
+            .is_('baja_at', 'null')
             .order('created_at', desc=True)
         )
         for column, raw in (
@@ -204,12 +205,14 @@ async def properties_map(request: Request, limit: int = 50000) -> dict[str, Any]
                 .not_.is_('lat', 'null')
                 .not_.is_('lng', 'null')
                 .is_('reemplazada_at', 'null')
+                .is_('baja_at', 'null')
             ),
             limit=limit,
         )
         missing_res = await (
             sb.table('properties').select('id', count='exact')
-            .is_('lat', 'null').is_('reemplazada_at', 'null').execute()
+            .is_('lat', 'null').is_('reemplazada_at', 'null')
+            .is_('baja_at', 'null').execute()
         )
         cartera: list[dict[str, Any]] = []
         cartera_missing = 0
@@ -410,7 +413,11 @@ async def bulk_delete_properties(request: Request, body: dict) -> dict[str, Any]
             res = await sb.table('properties').delete().in_('id', chunk).execute()
         except Exception as e:
             deleted_ids = [r.get('id') for r in rows if r.get('id')] or done
-            return {'deleted': len(rows), 'ids': deleted_ids, 'error': str(e)}
+            error = str(e)
+            if 'acm_comparables' in error:
+                # FK `on delete restrict`: un ACM usa la propiedad como comparable.
+                error = 'Alguna de las propiedades está en un ACM: sacala del ACM antes de borrarla.'
+            return {'deleted': len(rows), 'ids': deleted_ids, 'error': error}
         rows.extend(res.data or [])
         done.extend(chunk)
     # PostgREST devuelve las filas borradas; si el representation viene vacío

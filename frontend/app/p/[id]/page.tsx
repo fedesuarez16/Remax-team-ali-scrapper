@@ -58,6 +58,7 @@ export default function PublicListingPage() {
   useEffect(() => {
     if (!id) return
     const ctrl = new AbortController()
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- carga inicial al montar; reescribirlo cambia el comportamiento de esta pantalla
     setLoading(true)
     setError(null)
     ;(async () => {

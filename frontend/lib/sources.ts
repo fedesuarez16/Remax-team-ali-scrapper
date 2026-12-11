@@ -52,6 +52,9 @@ export type InmobiliariaId =
   | 'menachocanale'
   | 'matiasgalan'
   | 'gesino'
+  | 'manassero'
+  | 'camiglia'
+  | 'grupourbano'
 
 /** Inmobiliarias con integración revisada y filtro por ubicación.
  * Vacío en SourceSelection significa todas las configuradas, igual que en portales. */
@@ -83,6 +86,9 @@ export const INMOBILIARIAS: { id: InmobiliariaId; label: string }[] = [
   { id: 'menachocanale', label: 'Menacho Canale' },
   { id: 'matiasgalan', label: 'Matias Galan Propiedades' },
   { id: 'gesino', label: 'Gesino Propiedades' },
+  { id: 'manassero', label: 'Manassero Propiedades' },
+  { id: 'camiglia', label: 'Camiglia Propiedades' },
+  { id: 'grupourbano', label: 'Grupo Urbano Bertoia' },
 ]
 
 export type SourceSelection = {

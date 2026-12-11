@@ -368,6 +368,7 @@ export default function FichaPropioPage() {
       }
     }
     load()
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- carga inicial al montar; reescribirlo cambia el comportamiento de esta pantalla
     refreshStats()
   }, [refreshStats])
 

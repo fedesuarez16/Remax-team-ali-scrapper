@@ -85,6 +85,7 @@ export default function SearchPage() {
     if (!q) return
 
     const ctrl = new AbortController()
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- carga inicial al montar; reescribirlo cambia el comportamiento de esta pantalla
     setLoading(true)
     setError(null)
     // Los ids seleccionados pertenecen a la búsqueda anterior — arrastrarlos

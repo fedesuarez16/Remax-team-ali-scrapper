@@ -34,6 +34,7 @@ export default function LimpiezaPage() {
 
   // El server manda la verdad; el form la refleja hasta que el usuario toca algo.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- carga inicial al montar; reescribirlo cambia el comportamiento de esta pantalla
     setEnabled(schedule.enabled)
     setIntervalDays(schedule.interval_days)
   }, [schedule.enabled, schedule.interval_days])

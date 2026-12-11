@@ -47,6 +47,9 @@ const FUENTE_LABEL: Record<string, string> = {
   menachocanale: 'Menacho Canale',
   matiasgalan: 'Matias Galan Propiedades',
   gesino: 'Gesino Propiedades',
+  manassero: 'Manassero Propiedades',
+  camiglia: 'Camiglia Propiedades',
+  grupourbano: 'Grupo Urbano Bertoia',
   googlemaps: 'Google Maps',
 }
 

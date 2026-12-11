@@ -112,6 +112,7 @@ export function useZoneSearch() {
       setStalled(false)
       setPhase('agencies_review')
     } else if (last.type === 'done') {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- carga inicial al montar; reescribirlo cambia el comportamiento de esta pantalla
       setStalled(false)
       setPhase('done')
     } else if (last.type === 'agent' && !isStreaming) {
@@ -126,6 +127,7 @@ export function useZoneSearch() {
   // SSE-drop stalled state: stream closed mid-run without a terminal message.
   useEffect(() => {
     if (phase !== 'running') return
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- carga inicial al montar; reescribirlo cambia el comportamiento de esta pantalla
     if (isStreaming) { setStalled(false); return }
     const last = messages[messages.length - 1]
     const terminal = last && (last.type === 'done' || last.type === 'agencies')

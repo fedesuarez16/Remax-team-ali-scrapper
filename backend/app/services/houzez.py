@@ -111,7 +111,7 @@ def parse_card(card: Tag, source: SearchSource) -> RawProperty | None:
     type_node = card.select_one('.h-type')
     if not title_link or not address_node or not status_node:
         return None
-    operation_slug = (status_node.get('href') or '').rstrip('/').rsplit('/', 1)[-1]
+    operation_slug = str(status_node.get('href') or '').rstrip('/').rsplit('/', 1)[-1]
     operation = _STATUS_OPERATIONS.get(operation_slug)
     if not operation:
         return None
@@ -136,8 +136,8 @@ def parse_card(card: Tag, source: SearchSource) -> RawProperty | None:
         tipo_operacion=operation,
         tipo_propiedad=_TYPE_LABELS.get(kind, 'otro'),
         banos=_integer(card.select_one('.h-baths .hz-figure')),
-        m2_total=_number(card.select_one('.h-area .hz-figure').get_text())
-        if card.select_one('.h-area .hz-figure') else None,
+        m2_total=(_number(area.get_text())
+                  if (area := card.select_one('.h-area .hz-figure')) else None),
         imagenes=images,
         url_origen=str(title_link.get('href') or '').strip() or None,
         raw={
@@ -174,7 +174,9 @@ async def scrape_houzez(
         await on_progress(source.id, 'done', 0)
         return []
     area_slug, _expected_location = resolved
-    params = search_params(filters, area_slug)
+    params: list[tuple[str, str | int | float | bool | None]] = [
+        (k, v) for k, v in search_params(filters, area_slug)
+    ]
     root = f'{source.base_url}/propiedades/'
     async with httpx.AsyncClient(
         timeout=settings.WEBSITE_HTTP_TIMEOUT, follow_redirects=True,

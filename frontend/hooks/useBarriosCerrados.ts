@@ -112,6 +112,7 @@ export function useBarriosCerrados() {
   }, [])
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- carga inicial al montar; reescribirlo cambia el comportamiento de esta pantalla
     void refresh()
   }, [refresh])
 

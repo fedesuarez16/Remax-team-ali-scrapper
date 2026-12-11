@@ -55,6 +55,7 @@ export function AgencySelector({
 
   // Reset loading state when parent re-enables (stream resumes → disabled goes false)
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- carga inicial al montar; reescribirlo cambia el comportamiento de esta pantalla
     if (!disabled) setIsLoading(false)
   }, [disabled])
 

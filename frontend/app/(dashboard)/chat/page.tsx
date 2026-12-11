@@ -6,6 +6,8 @@ import { SearchDoneCard } from '@/components/chat/SearchDoneCard'
 import { ProgressBubble } from '@/components/chat/ProgressBubble'
 import { AgencySelector } from '@/components/chat/AgencySelector'
 import { SourceSelector } from '@/components/chat/SourceSelector'
+import { BarrioSelector } from '@/components/chat/BarrioSelector'
+import { useBarriosCerrados } from '@/hooks/useBarriosCerrados'
 import { useSSEStream } from '@/hooks/useSSEStream'
 import { addSearch } from '@/hooks/useSearchHistory'
 import { DEFAULT_SELECTION, describeSelection, isSelectionEmpty, type SourceSelection } from '@/lib/sources'
@@ -20,6 +22,12 @@ function ChatPage() {
   // Where to scrape. Chosen before submit and sent with POST /scraping/start;
   // the default reproduces the pre-selector behaviour (search everything).
   const [selection, setSelection] = useState<SourceSelection>(DEFAULT_SELECTION)
+  // Barrios cerrados picked from the catalogue. With one picked the text only
+  // has to say WHAT is wanted — or nothing, to bring every listing there.
+  const { barrios } = useBarriosCerrados()
+  const [barrioIds, setBarrioIds] = useState<string[]>([])
+  const canSubmit = !isStreaming && !isSelectionEmpty(selection)
+    && (input.trim().length > 0 || barrioIds.length > 0)
   const bottomRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const searchParams = useSearchParams()
@@ -28,6 +36,7 @@ function ChatPage() {
   useEffect(() => {
     const q = searchParams.get('q')
     if (q) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- carga inicial al montar; reescribirlo cambia el comportamiento de esta pantalla
       setInput(decodeURIComponent(q))
       textareaRef.current?.focus()
     }
@@ -44,13 +53,14 @@ function ChatPage() {
   }, [lastJobId])
 
   const submit = () => {
-    const q = input.trim()
-    if (!q || isStreaming || isSelectionEmpty(selection)) return
+    if (!canSubmit) return
+    const nombres = barrios.filter((b) => barrioIds.includes(b.id)).map((b) => b.nombre)
+    const q = input.trim() || `Propiedades en ${nombres.join(', ')}`
     setInput('')
     if (textareaRef.current) textareaRef.current.style.height = 'auto'
     lastQueryRef.current = q
     addSearch(q)
-    void startScraping(q, undefined, undefined, selection)
+    void startScraping(q, undefined, undefined, selection, barrioIds)
   }
 
   const handleInput = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -73,7 +83,13 @@ function ChatPage() {
         value={input}
         onChange={handleInput}
         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit() } }}
-        placeholder={isStreaming ? 'Buscando propiedades...' : 'Ej: Departamentos en Palermo, 2 ambientes, hasta USD 150k'}
+        placeholder={
+          isStreaming
+            ? 'Buscando propiedades...'
+            : barrioIds.length > 0
+              ? 'Opcional: qué buscás (ej. casas en venta). Vacío trae todo el barrio'
+              : 'Ej: Departamentos en Palermo, 2 ambientes, hasta USD 150k'
+        }
         rows={1}
         disabled={isStreaming}
         className="flex-1 resize-none bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed"
@@ -81,10 +97,10 @@ function ChatPage() {
       />
       <button
         onClick={submit}
-        disabled={isStreaming || !input.trim() || isSelectionEmpty(selection)}
+        disabled={!canSubmit}
         className={cn(
           'flex size-8 shrink-0 items-center justify-center rounded-xl transition-all',
-          input.trim() && !isStreaming && !isSelectionEmpty(selection)
+          canSubmit
             ? 'bg-foreground text-background hover:bg-foreground/85'
             : 'bg-muted text-muted-foreground cursor-not-allowed'
         )}
@@ -110,6 +126,14 @@ function ChatPage() {
           </div>
           <div className="mb-4">
             <SourceSelector value={selection} onChange={setSelection} disabled={isStreaming} />
+          </div>
+          <div className="mb-4">
+            <BarrioSelector
+              barrios={barrios}
+              value={barrioIds}
+              onChange={setBarrioIds}
+              disabled={isStreaming}
+            />
           </div>
           {inputBar}
           <p className="mt-2 text-center text-xs text-muted-foreground">
@@ -222,6 +246,14 @@ function ChatPage() {
       <div className="border-t border-border p-4">
         <div className="mx-auto mb-3 w-full max-w-3xl">
           <SourceSelector value={selection} onChange={setSelection} disabled={isStreaming} />
+        </div>
+        <div className="mx-auto mb-3 w-full max-w-3xl">
+          <BarrioSelector
+            barrios={barrios}
+            value={barrioIds}
+            onChange={setBarrioIds}
+            disabled={isStreaming}
+          />
         </div>
         {inputBar}
         <p className="mt-2 text-center text-xs text-muted-foreground">

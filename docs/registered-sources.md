@@ -213,3 +213,25 @@ habilita los seis valores en `properties.fuente` y agrega las fuentes manuales
 que aún no existan, sin modificar filas existentes. El rastreo web depende de
 que el sitio entregue sus listados al crawler; si una página no es accesible o
 no incluye avisos en el HTML, puede producir cero resultados.
+
+## Manassero, Camiglia y Grupo Urbano Bertoia (4 de diciembre de 2026)
+
+Estas tres inmobiliarias se agregan al selector de `/chat` y al filtro de fuente
+de las propiedades, que pasa de 27 a 30 opciones. Sus sitios publican catálogos
+de venta y alquiler en La Plata y localidades cercanas:
+
+| Fuente | `scrape_source` | Integración |
+| --- | --- | --- |
+| [Manassero Propiedades](https://manasseropropiedades.com.ar/) | `manassero` | Adaptador Inmovar: catálogo por operación y localidad, paginado y fichas individuales. |
+| [Camiglia Propiedades](https://www.camiglia.com.ar/) | `camiglia` | Catálogo estructurado, paginado por su endpoint JSON y fichas individuales. |
+| [Grupo Urbano Bertoia](https://www.grupourbanobertoia.com.ar/) | `grupourbano` | Adaptador Inmovar: catálogo por operación y localidad, paginado por endpoint y fichas individuales. |
+
+La migración `supabase/migrations/20261203120000_add_three_agency_sources.sql`
+habilita los tres identificadores en `properties.fuente` y agrega sus filas a
+`manual_sources` por dominio, sin modificar registros existentes. Las tres
+fuentes se despachan desde `scrape_source`, igual que las demás integraciones
+estructuradas: operación y localidad se consultan en el catálogo, y cada aviso
+se completa desde su ficha antes de aplicar los filtros finales. Una localidad
+que no existe en el catálogo devuelve cero resultados para evitar ampliar la
+búsqueda a otras zonas. `AGENCY_MAX_PAGES=0` recorre todas las páginas; un valor
+positivo limita la cantidad de páginas por catálogo.

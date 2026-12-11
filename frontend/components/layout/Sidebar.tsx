@@ -1,7 +1,7 @@
 'use client'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { BarChart3, Bot, Building2, ChevronDown, Database, Fence, FileText, Folder, Globe, MapPin, Plus, Search, Sparkles, Users } from 'lucide-react'
+import { BarChart3, Bot, Building2, ChevronDown, Database, Fence, FileText, Folder, Globe, LineChart, MapPin, Plus, Search, Sparkles, Users } from 'lucide-react'
 import { usePathname } from 'next/navigation'
 import SearchHistoryList from '@/components/layout/SearchHistoryList'
 import { ThemeToggle } from '@/components/layout/ThemeToggle'
@@ -67,6 +67,7 @@ export default function Sidebar() {
   const [crmOpen, setCrmOpen] = useState(false)
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- carga inicial al montar; reescribirlo cambia el comportamiento de esta pantalla
     setAgency(readAgencyConfig())
   }, [])
 
@@ -182,6 +183,17 @@ export default function Sidebar() {
         >
           <FileText className="size-4" />
           Ficha Propio
+        </Link>
+        <Link
+          href="/acm"
+          className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition ${
+            pathname?.startsWith('/acm')
+              ? 'bg-muted text-foreground'
+              : 'text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
+          }`}
+        >
+          <LineChart className="size-4" />
+          ACM
         </Link>
         <Link
           href="/historial"

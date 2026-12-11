@@ -127,6 +127,17 @@ SEARCH_SOURCES = (
     SearchSource(
         'gesino', 'Gesino Propiedades', 'https://gesinonegociosinmobiliarios.com', 'tokko',
     ),
+    SearchSource(
+        'manassero', 'Manassero Propiedades',
+        'https://manasseropropiedades.com.ar', 'inmovar',
+    ),
+    SearchSource(
+        'camiglia', 'Camiglia Propiedades', 'https://www.camiglia.com.ar', 'camiglia',
+    ),
+    SearchSource(
+        'grupourbano', 'Grupo Urbano Bertoia',
+        'https://www.grupourbanobertoia.com.ar', 'inmovar',
+    ),
 )
 
 # InmoBúsqueda usa el mismo registro técnico para resolver su catálogo, pero
