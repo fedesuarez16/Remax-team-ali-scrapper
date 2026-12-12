@@ -118,6 +118,7 @@ async def list_colecciones(request: Request) -> dict[str, Any]:
             c['total'] = len(its)
             c['interesa'] = sum(1 for i in its if i.get('calificacion') == 'interesa')
             c['no_interesa'] = sum(1 for i in its if i.get('calificacion') == 'no_interesa')
+            c['miradas'] = sum(1 for i in its if i.get('vista_at'))
             imagenes = (props.get(primeras.get(c['id'], '')) or {}).get('imagenes') or []
             c['portada'] = imagenes[0] if imagenes else None
         return {'colecciones': colecciones, 'total': len(colecciones)}
@@ -179,6 +180,7 @@ async def get_coleccion(request: Request, coleccion_id: str) -> dict[str, Any]:
             continue
         it.setdefault('comentario', None)
         it.setdefault('calificacion', None)
+        it.setdefault('vista_at', None)
         out.append({**it, 'property': prop})
     return {'coleccion': coleccion, 'items': out}
 
@@ -310,6 +312,30 @@ async def registrar_vista(request: Request, coleccion_id: str) -> dict[str, Any]
     if not res.data:
         raise HTTPException(status_code=404, detail='La selección no existe')
     return {'coleccion': res.data[0]}
+
+
+@router.post('/{coleccion_id}/items/{property_id}/vista')
+async def registrar_vista_item(
+    request: Request, coleccion_id: str, property_id: str,
+) -> dict[str, Any]:
+    """El cliente abrió el detalle de una propiedad. Sólo se sella la primera
+    vez (`is null` en el mismo update, sin leer antes): reabrirla no la pisa."""
+    sb = _require_sb(request)
+    res = await (
+        sb.table(ITEMS)
+        .update({'vista_at': _now()})
+        .eq('coleccion_id', coleccion_id).eq('property_id', property_id)
+        .is_('vista_at', 'null').execute()
+    )
+    if res.data:
+        return {'item': res.data[0]}
+    existe = await (
+        sb.table(ITEMS).select('*')
+        .eq('coleccion_id', coleccion_id).eq('property_id', property_id).execute()
+    )
+    if not existe.data:
+        raise HTTPException(status_code=404, detail='La propiedad no está en esta selección')
+    return {'item': existe.data[0]}
 
 
 # ── enviar / borrar ─────────────────────────────────────────────────────────

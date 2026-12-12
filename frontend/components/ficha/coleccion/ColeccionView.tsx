@@ -1,7 +1,7 @@
 'use client'
 import { useMemo, useState, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
-import { ArrowUpDown, Building2, Check, Inbox, Pencil, ThumbsDown, ThumbsUp } from 'lucide-react'
+import { ArrowUpDown, Building2, Check, Eye, Inbox, Pencil, ThumbsDown, ThumbsUp } from 'lucide-react'
 import { agenteByEmail } from '@/lib/ficha'
 import { TIPOS_PROPIEDAD } from '@/lib/propertyFilters'
 import { estaUbicada } from '@/lib/geo'
@@ -31,6 +31,8 @@ export type ColeccionHandlers = {
   onComentar?: (propertyId: string, texto: string) => Promise<boolean>
   onQuitar?: (propertyId: string) => void
   onCalificar?: (propertyId: string, c: Calificacion | null) => void
+  /** El cliente abrió el detalle de una propiedad (card o pin del mapa). */
+  onAbrir?: (propertyId: string) => void
 }
 
 /** Texto editable en el lugar: click → input; Enter o salir del campo guarda. */
@@ -120,6 +122,10 @@ export function ColeccionView({
   const [solapa, setSolapa] = useState<Solapa>(modo === 'agente' ? 'todas' : 'pendientes')
   const [abierta, setAbierta] = useState<string | null>(null)
   const [ordenando, setOrdenando] = useState(false)
+  const abrir = (pid: string | null) => {
+    setAbierta(pid)
+    if (pid) h.onAbrir?.(pid)
+  }
   const [tipos, setTipos] = useState<string[]>([])
 
   const numero = useMemo(() => new Map(items.map((it, i) => [it.property_id, i + 1])), [items])
@@ -183,6 +189,7 @@ export function ColeccionView({
 
   const mostrarMapa = ubicadas.length > 0 && (modo === 'agente' || coleccion.mostrar_mapa)
   const calificadas = items.length - pendientesTotal
+  const miradas = items.filter((i) => i.vista_at).length
   const itemAbierto = items.find((i) => i.property_id === abierta) ?? null
 
   return (
@@ -224,6 +231,15 @@ export function ColeccionView({
           />
         </div>
 
+        {modo === 'agente' && items.length > 0 && (
+          <p className="mt-4 flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Eye className="size-3.5" />
+            {miradas === 0
+              ? 'El cliente todavía no abrió ninguna propiedad'
+              : `El cliente miró ${miradas} de ${items.length} propiedad${items.length === 1 ? '' : 'es'}`}
+          </p>
+        )}
+
         {modo === 'cliente' && items.length > 0 && (
           <div className="mt-5">
             <div className="mb-1.5 flex justify-between text-xs text-muted-foreground">
@@ -238,7 +254,7 @@ export function ColeccionView({
 
         {mostrarMapa && (
           <div className="relative mt-5 h-56 overflow-hidden rounded-2xl border border-border sm:h-64">
-            <ColeccionMap propiedades={ubicadas} activa={abierta} onSelect={setAbierta} />
+            <ColeccionMap propiedades={ubicadas} activa={abierta} onSelect={abrir} />
             {modo === 'agente' && h.onEditar && (
               <label className="absolute right-3 top-3 z-[500] flex cursor-pointer items-center gap-2 rounded-full border border-border bg-background/95 px-3 py-1.5 text-xs font-medium shadow-sm">
                 <input
@@ -340,7 +356,7 @@ export function ColeccionView({
                 modo={modo}
                 agenteNombre={agente.nombre}
                 calificando={calificando === it.property_id}
-                onOpen={() => setAbierta(it.property_id)}
+                onOpen={() => abrir(it.property_id)}
                 onCalificar={h.onCalificar && ((c) => h.onCalificar!(it.property_id, c))}
                 onComentar={h.onComentar && ((t) => h.onComentar!(it.property_id, t))}
                 onQuitar={h.onQuitar && (() => h.onQuitar!(it.property_id))}

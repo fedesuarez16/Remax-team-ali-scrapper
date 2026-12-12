@@ -26,6 +26,8 @@ export type ColeccionResumen = Coleccion & {
   total: number
   interesa: number
   no_interesa: number
+  /** Cuántas propiedades abrió el cliente en el detalle. */
+  miradas: number
   portada: string | null
 }
 
@@ -38,6 +40,8 @@ export type ColeccionItem = {
   comentario: string | null
   /** Lo que eligió el cliente. null = todavía no la calificó. */
   calificacion: Calificacion | null
+  /** Primera vez que el cliente abrió esta propiedad. null = no la miró. */
+  vista_at: string | null
   property: Property & { id: string }
 }
 
@@ -130,6 +134,25 @@ export function registrarVista(id: string): void {
     /* sin sessionStorage: se registra igual */
   }
   void fetch(`/s/${encodeURIComponent(id)}/vista`, { method: 'POST', keepalive: true }).catch(() => {})
+}
+
+/** Avisa que el cliente abrió el detalle de una propiedad, una vez por
+ *  sesión de navegador. Misma ruta Next que `registrarVista` (descarta al
+ *  agente), con el `property_id` en el body. Nunca lanza. */
+export function registrarVistaItem(id: string, propertyId: string): void {
+  const key = `coleccion_vista:${id}:${propertyId}`
+  try {
+    if (sessionStorage.getItem(key)) return
+    sessionStorage.setItem(key, '1')
+  } catch {
+    /* sin sessionStorage: se registra igual */
+  }
+  void fetch(`/s/${encodeURIComponent(id)}/vista`, {
+    method: 'POST',
+    keepalive: true,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ property_id: propertyId }),
+  }).catch(() => {})
 }
 
 /** "hace 5 min", "ayer 18:30", "12/11 09:15" — para las vistas del cliente. */

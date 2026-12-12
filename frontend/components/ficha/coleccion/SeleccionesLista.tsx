@@ -39,6 +39,9 @@ export function SeleccionesLista() {
               <p className="truncate text-sm font-medium">{c.titulo}</p>
               <p className="mt-0.5 flex flex-wrap items-center gap-x-2.5 text-xs text-muted-foreground">
                 <span>{c.total} prop.</span>
+                {c.miradas > 0 && (
+                  <span title="Propiedades que abrió el cliente" className="flex items-center gap-0.5 text-sky-600 dark:text-sky-400"><Eye className="size-3" />{c.miradas}/{c.total}</span>
+                )}
                 <span className="flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400"><ThumbsUp className="size-3" />{c.interesa}</span>
                 <span className="flex items-center gap-0.5 text-red-600 dark:text-red-400"><ThumbsDown className="size-3" />{c.no_interesa}</span>
                 {c.enviada_at && <span className="flex items-center gap-0.5"><Check className="size-3" />Enviada</span>}

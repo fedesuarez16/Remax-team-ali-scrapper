@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'next/navigation'
 import { Building2, Loader2 } from 'lucide-react'
-import { calificarItem, leerColeccion, registrarVista, type Calificacion, type ColeccionDetalle } from '@/lib/colecciones'
+import { calificarItem, leerColeccion, registrarVista, registrarVistaItem, type Calificacion, type ColeccionDetalle } from '@/lib/colecciones'
 import { ColeccionView } from '@/components/ficha/coleccion/ColeccionView'
 import { useFichaTextos } from '@/hooks/useFichaTextos'
 
@@ -81,6 +81,7 @@ export default function SeleccionPublicaPage() {
         modo="cliente"
         calificando={calificando}
         onCalificar={calificar}
+        onAbrir={(pid) => id && registrarVistaItem(id, pid)}
         pie={
           <footer className="mx-4 space-y-3 border-t border-border pt-6 text-xs text-muted-foreground sm:mx-0">
             <p className="whitespace-pre-line leading-relaxed">{textos.texto_seleccion}</p>

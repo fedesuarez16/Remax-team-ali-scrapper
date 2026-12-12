@@ -1,7 +1,7 @@
 'use client'
 import { useState } from 'react'
 import {
-  Bath, ChevronLeft, ChevronRight, Home, ImageIcon, LayoutGrid, Loader2,
+  Bath, ChevronLeft, ChevronRight, Eye, Home, ImageIcon, LayoutGrid, Loader2,
   Maximize2, Ruler, ThumbsDown, ThumbsUp, Trash2,
 } from 'lucide-react'
 import type { Property } from '@/hooks/useSSEStream'
@@ -242,7 +242,19 @@ export function PropiedadCard({
       <div className="flex flex-1 flex-col gap-2 p-4">
         <div className="flex items-start justify-between gap-2">
           <p className="text-lg font-semibold tracking-tight">{fmtPrice(p)}</p>
-          {modo === 'agente' && <EstadoCliente c={item.calificacion} />}
+          {modo === 'agente' && (
+            <div className="flex items-center gap-1.5">
+              {item.vista_at && (
+                <span
+                  title={`La miró ${new Date(item.vista_at).toLocaleString('es-AR')}`}
+                  className="flex items-center gap-0.5 rounded-full bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-600 dark:text-sky-400"
+                >
+                  <Eye className="size-3" />Vista
+                </span>
+              )}
+              <EstadoCliente c={item.calificacion} />
+            </div>
+          )}
         </div>
         <button type="button" onClick={onOpen} className="text-left text-sm font-medium leading-snug hover:underline">
           {p.titulo || p.direccion}
