@@ -4,7 +4,9 @@ import { ArrowUp, Bot, RotateCcw, Sparkles } from 'lucide-react'
 import { useCopilot, type CopilotMessage } from '@/hooks/useCopilot'
 import { cn } from '@/lib/utils'
 
-const URL_RE = /(https?:\/\/[^\s)]+)/g
+// Links absolutos y las rutas del ACM ("/acm/<id>"), que el backend manda
+// relativas cuando no tiene FRONTEND_URL configurado.
+const URL_RE = /(https?:\/\/[^\s)]+|(?<![\w/])\/acm\/[\w-]+)/g
 
 /** Texto con los links clickeables; el resto se respeta tal cual (saltos incluidos). */
 function Linkified({ text }: { text: string }) {

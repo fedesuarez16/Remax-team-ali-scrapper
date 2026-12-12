@@ -14,31 +14,16 @@ para que el modelo se lo cuente al usuario y la conversación siga.
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 from typing import Any
 
 from app.core.config import settings
+from app.graphs.copilot.acm_tools import ACM_HANDLERS, ACM_TOOL_DEFINITIONS
+from app.graphs.copilot.deps import CopilotDeps, Handler, SearchLauncher, ToolResult
+from app.graphs.copilot.deps import error as _error
 
 log = logging.getLogger(__name__)
 
-SearchLauncher = Callable[[str], Awaitable[str]]
-
-
-@dataclass(frozen=True)
-class CopilotDeps:
-    supabase: Any
-    launch_search: SearchLauncher
-
-
-@dataclass(frozen=True)
-class ToolResult:
-    content: dict[str, Any]
-    is_error: bool = False
-
-
-def _error(message: str) -> ToolResult:
-    return ToolResult({'error': message}, is_error=True)
+__all__ = ['TOOL_DEFINITIONS', 'CopilotDeps', 'SearchLauncher', 'ToolResult', 'execute_tool']
 
 
 _LIMITE_DEFAULT = 10
@@ -117,6 +102,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             'additionalProperties': False,
         },
     },
+    *ACM_TOOL_DEFINITIONS,
 ]
 
 
@@ -238,10 +224,9 @@ def _results_link(job_id: str) -> str | None:
     return f'{base}/properties?job_id={job_id}' if base else None
 
 
-_Handler = Callable[[dict[str, Any], CopilotDeps], Awaitable[ToolResult]]
-
-_HANDLERS: dict[str, _Handler] = {
+_HANDLERS: dict[str, Handler] = {
     'buscar_propiedades': _buscar_propiedades,
     'estado_busqueda': _estado_busqueda,
     'listar_resultados': _listar_resultados,
+    **ACM_HANDLERS,
 }

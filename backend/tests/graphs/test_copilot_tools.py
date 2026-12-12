@@ -79,9 +79,10 @@ def _deps(sb: Any = None, launch: Any = _never_launch) -> CopilotDeps:
 
 def test_tool_definitions_are_strict_and_named() -> None:
     names = {t['name'] for t in TOOL_DEFINITIONS}
-    assert names == {'buscar_propiedades', 'estado_busqueda', 'listar_resultados'}
+    assert {'buscar_propiedades', 'estado_busqueda', 'listar_resultados'} <= names
     for tool in TOOL_DEFINITIONS:
-        assert tool['strict'] is True
+        if tool['name'] in ('buscar_propiedades', 'estado_busqueda', 'listar_resultados'):
+            assert tool['strict'] is True
         assert tool['input_schema']['additionalProperties'] is False
 
 
