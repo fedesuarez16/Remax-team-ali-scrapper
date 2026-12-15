@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     # Base pública del frontend, para que el copiloto mande links a los
     # resultados. Vacío = no manda links.
     FRONTEND_URL: str = ""
+    # Token que otro sistema (el copiloto del CRM, por WhatsApp) manda como
+    # Bearer para usar las tools de ACM vía /copilot/tools. Vacío = cerrado.
+    COPILOT_SERVICE_TOKEN: str = ""
     # ── WhatsApp vía YCloud (canal del copiloto) ─────────────────────────────
     YCLOUD_API_KEY: str = ""
     YCLOUD_API_BASE: str = "https://api.ycloud.com/v2"
