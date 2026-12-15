@@ -119,6 +119,9 @@ function H({ children, titulo, className = '' }: { children: ReactNode; titulo: 
 }
 
 /** Foto que el portal ya no sirve: queda el recuadro gris, no el ícono roto. */
+// Columnas según cuántas fotos tiene la ficha (0 = el aviso "sin fotos").
+const GRILLA_FOTOS = ['grid-cols-1', 'grid-cols-1', 'grid-cols-2', 'grid-cols-3 grid-rows-2'] as const
+
 const ocultar = (e: { currentTarget: HTMLImageElement }) => {
   e.currentTarget.style.visibility = 'hidden'
 }
@@ -324,10 +327,15 @@ function PaginaComparable({ c, n, pagina, pie, campos, qr, ahora, titulo, acm }:
         </span>
       </div>
 
-      <div className="mt-4 grid h-[88mm] grid-cols-3 grid-rows-2 gap-1.5 overflow-hidden rounded-lg">
-        {[0, 1, 2].map((i) => (
-          <div key={i} className={`overflow-hidden bg-zinc-100 ${i === 0 ? 'col-span-2 row-span-2' : ''}`}>
-            {v.fotos[i] ? <img src={v.fotos[i]} alt="" referrerPolicy="no-referrer" onError={ocultar} className="size-full object-cover" /> : null}
+      {/* La grilla se arma con las fotos que hay: sin huecos vacíos. Si una igual
+          no carga, queda el aviso detrás de la imagen oculta. */}
+      <div className={`mt-4 grid h-[88mm] gap-1.5 overflow-hidden rounded-lg ${GRILLA_FOTOS[Math.min(v.fotos.length, 3)]}`}>
+        {v.fotos.length === 0 ? (
+          <div className="flex items-center justify-center bg-zinc-100 text-[10pt] text-zinc-500">Sin fotos disponibles</div>
+        ) : v.fotos.map((f, i) => (
+          <div key={f} className={`relative overflow-hidden bg-zinc-100 ${i === 0 && v.fotos.length === 3 ? 'col-span-2 row-span-2' : ''}`}>
+            <span className="absolute inset-0 flex items-center justify-center text-[8.5pt] text-zinc-400">Foto no disponible</span>
+            <img src={f} alt="" referrerPolicy="no-referrer" onError={ocultar} className="relative size-full object-cover" />
           </div>
         ))}
       </div>

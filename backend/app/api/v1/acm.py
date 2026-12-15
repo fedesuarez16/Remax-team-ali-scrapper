@@ -17,6 +17,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 
 from app.services import acm_comparables as _comparables
+from app.services import acm_fotos_copias as _fotos_copias
 from app.services import acm_ia_valuacion as _ia_valuacion
 from app.services import acm_importar as _importar
 from app.services import acm_informe as _informe
@@ -524,10 +525,14 @@ async def datos_impresion(request: Request, acm_id: str) -> dict[str, Any]:
     """Todo lo que necesita la ruta A4 /acm/[id]/print (vista previa y PDF)."""
     sb = _sb(request)
     acm = await _acm_o_404(sb, acm_id)
+    informe = await _informe.cargar(sb, acm)
+    # Fotos de los comparables desde nuestro bucket: un portal que bloquea o da
+    # de baja el aviso no puede dejar huecos en el PDF.
+    await _fotos_copias.aplicar(sb, informe['comparables'])
     return {
         'acm': _con_zona(acm),
         'fotos': await _fotos(sb, acm_id),
-        'informe': await _informe.cargar(sb, acm),
+        'informe': informe,
         'ajustes': await leer_ajustes(request),
     }
 

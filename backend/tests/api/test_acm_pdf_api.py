@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from app.services import acm_pdf
+from app.services import acm_fotos_copias, acm_pdf
 from tests.api.test_acm_informe_api import PARAMS, _con_elegidos, _sb
 from tests.api.test_acm_informes_api import _client
 
@@ -28,6 +28,22 @@ async def test_print_data_has_everything_the_a4_route_needs() -> None:
     assert comps[0]['aviso']['distancia_m'] is not None       # distancia a la propiedad
     assert 'amenities' in comps[0]['aviso']
     assert body['informe']['valuacion']['en_pdf'] is False
+
+
+async def test_print_data_uses_our_copies_of_the_comparable_photos(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # El PDF salía con huecos: el CDN de RE/MAX devuelve 403 y Chromium no podía
+    # cargar las fotos. La ruta A4 recibe las copias del bucket.
+    async def copiar(_sb: Any, comps: list[dict[str, Any]], **_kw: Any) -> None:
+        for c in comps:
+            c['fotos_elegidas'] = [f'https://cdn.test/copia-{c["property_id"]}.jpg']
+
+    monkeypatch.setattr(acm_fotos_copias, 'aplicar', copiar)
+    async with _client(_sb()) as c:
+        acm_id = await _con_elegidos(c)
+        body = (await c.get(f'/acm/{acm_id}/impresion')).json()
+    assert body['informe']['comparables'][0]['fotos_elegidas'] == ['https://cdn.test/copia-c1.jpg']
 
 
 async def test_print_data_says_if_suggested_price_goes_in_the_pdf() -> None:

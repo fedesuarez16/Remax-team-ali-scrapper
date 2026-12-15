@@ -34,6 +34,10 @@ class _Query:
         self._mode, self._payload = 'insert', payload
         return self
 
+    def upsert(self, payload: Any, on_conflict: str = 'id', **_kw: Any) -> '_Query':
+        self._mode, self._payload, self._clave = 'upsert', payload, on_conflict
+        return self
+
     def update(self, payload: dict) -> '_Query':
         self._mode, self._payload = 'update', payload
         return self
@@ -84,6 +88,15 @@ class _Query:
                 store.append(row)
                 out.append(dict(row))
             return _Res(out)
+        if self._mode == 'upsert':
+            rows = self._payload if isinstance(self._payload, list) else [self._payload]
+            for p in rows:
+                previa = next((r for r in store if r.get(self._clave) == p.get(self._clave)), None)
+                if previa is None:
+                    store.append(dict(p))
+                else:
+                    previa.update(p)
+            return _Res([dict(p) for p in rows])
         hit = [r for r in store if self._ok(r)]
         if self._mode == 'update':
             for r in hit:
