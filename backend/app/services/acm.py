@@ -24,6 +24,7 @@ from typing import Any
 
 import httpx
 
+from app.services.esquinas import ubicar_esquina
 from app.services.geocode import BA_VIEWBOX, LP_VIEWBOX, resolve_property_coordinates
 from app.services.importer import import_property_from_url
 from app.services.listing_location import valid_coordinates
@@ -261,13 +262,16 @@ async def _ubicar_sujeto(sujeto: dict[str, Any]) -> tuple[float, float] | None:
     direccion = str(sujeto.get('direccion') or '').strip()
     try:
         async with httpx.AsyncClient() as client:
-            return await resolve_property_coordinates(
+            punto = await resolve_property_coordinates(
                 sujeto, address=direccion or None, client=client,
                 viewbox=_viewbox_para(direccion),
             )
     except Exception as exc:  # geocoder caído o con rate limit: se sigue sin mapa
         logger.warning('acm: no se pudo ubicar %s: %s', sujeto.get('url_origen'), exc)
-        return None
+        punto = None
+    # En La Plata una dirección suele ser un cruce ("5 e/ 45 y 46"), que el
+    # geocoder rechaza: sale de la tabla local de esquinas.
+    return punto or ubicar_esquina(direccion)
 
 
 def _localidad(direccion: str) -> str | None:

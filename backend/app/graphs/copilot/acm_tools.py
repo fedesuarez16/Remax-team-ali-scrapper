@@ -36,7 +36,11 @@ _CAMPOS_EDITABLES: dict[str, Any] = {
     'titulo': {'type': 'string'},
     'direccion': {
         'type': 'string',
-        'description': 'Calle y altura, localidad. Ej: "Calle 476 1500, City Bell, La Plata".',
+        'description': (
+            'Calle y altura, o el cruce de calles, con la localidad. En La Plata lo normal '
+            'es el cruce: "5 e/ 45 y 46, La Plata", "7 y 50, La Plata". Cargala tal cual la '
+            'dice el usuario; nunca le inventes una altura.'
+        ),
     },
     'operacion': {'type': 'string', 'enum': ['venta', 'alquiler']},
     'tipo_propiedad': {
@@ -275,7 +279,8 @@ async def _actualizar_acm(tool_input: dict[str, Any], deps: CopilotDeps) -> Tool
     acm = await _leer(sb, str(tool_input.get('acm_id') or ''))
     patch = limpiar_patch({k: v for k, v in tool_input.items() if k in _CAMPOS_EDITABLES})
     if patch.get('direccion') and patch['direccion'] != acm.get('direccion'):
-        punto = await _ubicar_sujeto({'direccion': patch['direccion']})
+        punto = await _ubicar_sujeto(
+            {'direccion': patch['direccion'], 'url_origen': acm.get('url_origen')})
         if punto:
             patch['lat'], patch['lng'] = punto
         else:
@@ -285,7 +290,9 @@ async def _actualizar_acm(tool_input: dict[str, Any], deps: CopilotDeps) -> Tool
     acm = await _leer(sb, acm['id'])
     content = _resumen(acm, await _elegidos(sb, acm['id']))
     if 'direccion' in patch and patch.get('lat') is None:
-        content['aviso'] = 'No pude ubicar esa dirección en el mapa; pedí una más precisa.'
+        content['aviso'] = (
+            'No pude ubicar esa dirección en el mapa. Pedí calle y altura, o el cruce de '
+            'calles con la localidad (ej. "5 e/ 45 y 46, La Plata").')
     return ToolResult(content)
 
 
