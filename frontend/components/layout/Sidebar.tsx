@@ -1,12 +1,11 @@
 'use client'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import Link from 'next/link'
 import { BarChart3, Bot, Building2, ChevronDown, Database, Fence, FileText, Folder, Globe, LineChart, MapPin, Plus, Search, Sparkles, Users } from 'lucide-react'
 import { usePathname } from 'next/navigation'
 import SearchHistoryList from '@/components/layout/SearchHistoryList'
 import { ThemeToggle } from '@/components/layout/ThemeToggle'
 
-const AGENCY_KEY = 'prop_agency_config'
 const CRM_BASE_URL = 'https://demo-ali-crm.vercel.app'
 
 type CrmLink = { label: string; path: string }
@@ -45,44 +44,9 @@ const CRM_SECTIONS: { title: string | null; links: CrmLink[] }[] = [
   },
 ]
 
-type AgencyConfig = {
-  nombre: string
-  telefono: string
-  whatsapp: string
-}
-
-function readAgencyConfig(): AgencyConfig {
-  if (typeof window === 'undefined') return { nombre: '', telefono: '', whatsapp: '' }
-  try {
-    const raw = localStorage.getItem(AGENCY_KEY)
-    return raw ? (JSON.parse(raw) as AgencyConfig) : { nombre: '', telefono: '', whatsapp: '' }
-  } catch {
-    return { nombre: '', telefono: '', whatsapp: '' }
-  }
-}
-
 export default function Sidebar() {
   const pathname = usePathname()
-  const [agency, setAgency] = useState<AgencyConfig>({ nombre: '', telefono: '', whatsapp: '' })
   const [crmOpen, setCrmOpen] = useState(false)
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- carga inicial al montar; reescribirlo cambia el comportamiento de esta pantalla
-    setAgency(readAgencyConfig())
-  }, [])
-
-  const handleAgencyChange = (field: keyof AgencyConfig, value: string) => {
-    setAgency((prev) => ({ ...prev, [field]: value }))
-  }
-
-  const handleAgencyBlur = (field: keyof AgencyConfig) => {
-    const updated = { ...agency }
-    try {
-      localStorage.setItem(AGENCY_KEY, JSON.stringify(updated))
-    } catch {
-      // Ignore storage errors
-    }
-  }
 
   return (
     <aside className="hidden md:flex w-[260px] shrink-0 flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
@@ -269,39 +233,8 @@ export default function Sidebar() {
       {/* Historial */}
       <SearchHistoryList />
 
-      {/* Mi Inmobiliaria */}
       <div className="border-t border-sidebar-border px-3 py-3">
-        <div className="mb-2 flex items-center gap-2">
-          <Building2 className="size-3.5 text-sidebar-foreground/50" />
-          <p className="text-xs font-medium text-sidebar-foreground/60 uppercase tracking-wide">Mi Inmobiliaria</p>
-        </div>
-        <div className="space-y-1.5">
-          <input
-            type="text"
-            placeholder="Nombre"
-            value={agency.nombre}
-            onChange={(e) => handleAgencyChange('nombre', e.target.value)}
-            onBlur={() => handleAgencyBlur('nombre')}
-            className="w-full rounded-lg border border-sidebar-border bg-sidebar-accent/50 px-2.5 py-1.5 text-xs text-sidebar-foreground placeholder:text-sidebar-foreground/40 focus:outline-none focus:ring-1 focus:ring-foreground/20 focus:border-foreground/30"
-          />
-          <input
-            type="tel"
-            placeholder="Teléfono"
-            value={agency.telefono}
-            onChange={(e) => handleAgencyChange('telefono', e.target.value)}
-            onBlur={() => handleAgencyBlur('telefono')}
-            className="w-full rounded-lg border border-sidebar-border bg-sidebar-accent/50 px-2.5 py-1.5 text-xs text-sidebar-foreground placeholder:text-sidebar-foreground/40 focus:outline-none focus:ring-1 focus:ring-foreground/20 focus:border-foreground/30"
-          />
-          <input
-            type="tel"
-            placeholder="WhatsApp"
-            value={agency.whatsapp}
-            onChange={(e) => handleAgencyChange('whatsapp', e.target.value)}
-            onBlur={() => handleAgencyBlur('whatsapp')}
-            className="w-full rounded-lg border border-sidebar-border bg-sidebar-accent/50 px-2.5 py-1.5 text-xs text-sidebar-foreground placeholder:text-sidebar-foreground/40 focus:outline-none focus:ring-1 focus:ring-foreground/20 focus:border-foreground/30"
-          />
-        </div>
-        <ThemeToggle className="mt-3" />
+        <ThemeToggle />
       </div>
     </aside>
   )
