@@ -1,5 +1,5 @@
 'use client'
-import { Suspense, useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import dynamic from 'next/dynamic'
 import { useSearchParams } from 'next/navigation'
 import { Check, ChevronLeft, ChevronRight, Database, Loader2, MapPinOff, RefreshCw } from 'lucide-react'
@@ -17,6 +17,18 @@ const keyFor = (p: Property, i: number) => p.id ?? String(i)
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000'
 
 const PAGE_SIZE = 50
+
+/** El mapa sólo existe en pantallas `lg` o más: en mobile se come media
+ *  pantalla y la lista queda apretada. Se lee en JS (no con `hidden lg:block`)
+ *  para no montar Leaflet ni atar el click de la card a un mapa invisible. */
+const DESKTOP = '(min-width: 1024px)'
+const subscribeDesktop = (cb: () => void) => {
+  const mq = window.matchMedia(DESKTOP)
+  mq.addEventListener('change', cb)
+  return () => mq.removeEventListener('change', cb)
+}
+const useEsDesktop = () =>
+  useSyncExternalStore(subscribeDesktop, () => window.matchMedia(DESKTOP).matches, () => false)
 
 // Leaflet toca `window` al cargar el módulo: sólo cliente.
 const ResultsMap = dynamic(() => import('@/components/map/ResultsMap'), {
@@ -76,7 +88,8 @@ function PropertiesPage() {
   const fuera = conIndice.filter(({ p }) => p.matches_criteria === false)
 
   const ubicadas = shown.filter(estaUbicada)
-  const showMap = !error && ubicadas.length > 0
+  const esDesktop = useEsDesktop()
+  const showMap = esDesktop && !error && ubicadas.length > 0
 
   const selectFromList = (id: string) => {
     activeFrom.current = 'list'
@@ -117,7 +130,8 @@ function PropertiesPage() {
   const renderCard = (p: PropertyConIndicadores, i: number) => {
     const key = keyFor(p, i)
     const isSel = selected.has(key)
-    const ubicada = estaUbicada(p)
+    // Sin mapa (mobile) no hay nada que marcar: la card abre la publicación.
+    const ubicada = showMap && estaUbicada(p)
     const isActive = ubicada && p.id === activeId
     return (
       <div
@@ -132,7 +146,7 @@ function PropertiesPage() {
           isActive && !isSel && 'ring-2 ring-blue-600 ring-offset-2 ring-offset-background'
         )}
       >
-        {!ubicada && (
+        {showMap && !ubicada && (
           <span
             title="Sin ubicación: no aparece en el mapa"
             className="absolute right-3 top-12 z-20 flex size-6 items-center justify-center rounded-md border border-border bg-background/90 text-muted-foreground backdrop-blur-sm"
@@ -285,15 +299,14 @@ function PropertiesPage() {
         </div>
       </header>
 
-      {/* Content: listado | mapa en la misma pantalla. En mobile el mapa va
-          arriba con altura fija y la lista scrollea debajo. */}
+      {/* Content: listado | mapa en la misma pantalla. En mobile, sólo el listado. */}
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
       {showMap && (
-        <div className="relative isolate h-[40vh] shrink-0 border-b border-border lg:order-2 lg:h-auto lg:w-[45%] lg:border-b-0 lg:border-l">
+        <div className="relative isolate order-2 w-[45%] shrink-0 border-l border-border">
           <ResultsMap propiedades={ubicadas} activeId={activeId} onSelect={selectFromMap} />
         </div>
       )}
-      <div className="min-h-0 flex-1 overflow-y-auto p-6 lg:order-1">
+      <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 lg:order-1">
         {loading && properties.length === 0 ? (
           <div className="flex h-full items-center justify-center">
             <Loader2 className="size-6 animate-spin text-muted-foreground" />
