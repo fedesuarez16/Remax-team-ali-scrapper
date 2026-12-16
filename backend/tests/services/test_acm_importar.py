@@ -246,3 +246,27 @@ def test_description_is_cleaned_of_portal_markup() -> None:
              "</button></span>Contacto<br>Coldwell Banker&#xae; &amp; más\n\n\n\nFin")
     assert imp.propuesta({'descripcion': sucio})['descripcion'] == (
         'Código cap Ver datos Contacto\nColdwell Banker® & más\n\nFin')
+
+
+@pytest.mark.parametrize('url', [
+    'https://www.remax.com.ar/listings/departamento-en-venta-la-plata-99',
+    'https://remax.com.ar/listings/casa-1',
+    'https://www.inmobiliariax.com.ar/propiedad/1',
+])
+def test_portal_links_ending_in_x_are_not_mistaken_for_twitter(url: str) -> None:
+    # `x.com` se buscaba como substring y `remax.com.ar` lo contiene: el ACM
+    # rechazaba TODO link de RE/MAX como "no es una publicación".
+    assert imp._validar_url(url) == url
+
+
+@pytest.mark.parametrize('url', [
+    'https://x.com/remax/status/1',
+    'https://twitter.com/remax',
+    'https://www.instagram.com/p/abc',
+    'https://maps.app.goo.gl/abc',
+    'https://maps.google.com/?q=la+plata',
+])
+def test_social_and_map_links_are_still_rejected(url: str) -> None:
+    with pytest.raises(imp.ImportarError) as e:
+        imp._validar_url(url)
+    assert e.value.args[0] == imp.NO_ES_PUBLICACION

@@ -47,10 +47,21 @@ LINK_INCOMPLETO = 'Pegá el link completo de la publicación (empieza con https:
 
 # Sitios que nunca son la ficha de una propiedad: ni se intenta leerlos (cada
 # intento cuesta una llamada al extractor y varios segundos).
+#
+# Se comparan por DOMINIO (el host o un subdominio suyo), nunca por substring:
+# `x.com` como substring está adentro de `remax.com.ar`, y el ACM rechazaba
+# todo link de RE/MAX como "no es una publicación".
 _NO_PORTALES = (
     'instagram.com', 'facebook.com', 'fb.com', 'wa.me', 'whatsapp.com', 'youtube.com',
-    'youtu.be', 'tiktok.com', 'twitter.com', 'x.com', 'maps.google.', 'goo.gl', 'maps.app.goo.gl',
+    'youtu.be', 'tiktok.com', 'twitter.com', 'x.com', 'goo.gl',
 )
+
+
+def _es_no_portal(host: str) -> bool:
+    host = host.split(':')[0].removeprefix('www.')
+    if host.startswith('maps.google.'):
+        return True
+    return any(host == d or host.endswith('.' + d) for d in _NO_PORTALES)
 
 # Etiquetas de la pantalla, para el aviso de conflictos.
 ETIQUETAS = {
@@ -193,8 +204,7 @@ def _validar_url(url: str) -> str:
     partes = urlparse(url)
     if partes.scheme not in ('http', 'https') or '.' not in partes.netloc or ' ' in url:
         raise ImportarError(LINK_INCOMPLETO, 400)
-    host = partes.netloc.lower()
-    if any(h in host or h in f'{host}{partes.path}' for h in _NO_PORTALES):
+    if _es_no_portal(partes.netloc.lower()):
         raise ImportarError(NO_ES_PUBLICACION)
     return url
 
