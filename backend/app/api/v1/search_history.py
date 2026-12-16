@@ -74,6 +74,51 @@ async def list_search_history(request: Request) -> dict[str, Any]:
         return {'history': [], 'total': 0, 'error': str(e)}
 
 
+_UNSET: Any = object()
+
+
+async def upsert_search_entry(
+    sb: Any,
+    query: str,
+    *,
+    zona: str | None = None,
+    job_id: str | None = None,
+    folder_id: Any = _UNSET,
+) -> dict[str, Any] | None:
+    """Guarda una búsqueda en el historial del sidebar (upsert por `query`).
+
+    La usan el POST del front y las búsquedas que no pasan por el navegador
+    (el copiloto web y el de WhatsApp). Puede lanzar: quien llama decide si
+    el historial es crítico o no.
+    """
+    existing_res = await sb.table('search_history').select('*').ilike('query', query).execute()
+    existing_rows = existing_res.data or []
+
+    if existing_rows:
+        update_payload: dict[str, Any] = {
+            'query': query,
+            'zona': zona,
+            'job_id': job_id,
+            'created_at': datetime.now(timezone.utc).isoformat(),
+        }
+        if folder_id is not _UNSET:
+            update_payload['folder_id'] = folder_id
+        res = await (
+            sb.table('search_history')
+            .update(update_payload)
+            .eq('id', existing_rows[0]['id'])
+            .execute()
+        )
+        return res.data[0] if res.data else None
+
+    payload: dict[str, Any] = {'query': query, 'zona': zona, 'job_id': job_id}
+    if folder_id is not _UNSET:
+        payload['folder_id'] = folder_id
+    res = await sb.table('search_history').insert(payload).execute()
+    await _trim_cap(sb)
+    return res.data[0] if res.data else None
+
+
 @router.post('')
 async def create_or_update_search_history(request: Request, body: dict) -> dict[str, Any]:
     """Upsert a search-history entry via SELECT existing -> UPDATE in place.
@@ -99,38 +144,13 @@ async def create_or_update_search_history(request: Request, body: dict) -> dict[
     if not query:
         return {'entry': None}
 
-    zona = body.get('zona')
-    job_id = body.get('job_id')
-
     try:
-        existing_res = await sb.table('search_history').select('*').ilike('query', query).execute()
-        existing_rows = existing_res.data or []
-
-        if existing_rows:
-            existing = existing_rows[0]
-            update_payload: dict[str, Any] = {
-                'query': query,
-                'zona': zona,
-                'job_id': job_id,
-                'created_at': datetime.now(timezone.utc).isoformat(),
-            }
-            if 'folder_id' in body:
-                update_payload['folder_id'] = body.get('folder_id')
-            res = await (
-                sb.table('search_history')
-                .update(update_payload)
-                .eq('id', existing['id'])
-                .execute()
-            )
-            entry = res.data[0] if res.data else None
-            return {'entry': entry}
-
-        payload: dict[str, Any] = {'query': query, 'zona': zona, 'job_id': job_id}
+        kwargs: dict[str, Any] = {}
         if 'folder_id' in body:
-            payload['folder_id'] = body.get('folder_id')
-        res = await sb.table('search_history').insert(payload).execute()
-        entry = res.data[0] if res.data else None
-        await _trim_cap(sb)
+            kwargs['folder_id'] = body.get('folder_id')
+        entry = await upsert_search_entry(
+            sb, query, zona=body.get('zona'), job_id=body.get('job_id'), **kwargs,
+        )
         return {'entry': entry}
     except Exception as e:
         return {'entry': None, 'error': str(e)}

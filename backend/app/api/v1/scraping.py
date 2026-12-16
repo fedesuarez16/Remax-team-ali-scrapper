@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import uuid
 from collections.abc import AsyncGenerator
 from typing import Any
@@ -720,6 +721,16 @@ async def launch_search_headless(sb: Any, checkpointer: Any, query: str) -> str:
     por Google Maps). Lanza `SearchJobError` si no se pudo crear la fila.
     """
     job_id = await create_search_job(sb, query, _validated_selection(SourceSelection()))
+    # Que aparezca en el historial del sidebar como las que se lanzan desde la web.
+    # Es un extra: si falla, la búsqueda corre igual.
+    try:
+        from app.api.v1.search_history import upsert_search_entry
+
+        await upsert_search_entry(sb, query, job_id=job_id)
+    except Exception:
+        logging.getLogger(__name__).warning(
+            'no se pudo guardar en el historial la búsqueda %s', job_id, exc_info=True,
+        )
     task = asyncio.ensure_future(_run_search_headless(sb, checkpointer, job_id, query))
     _headless_runs.add(task)
     task.add_done_callback(_headless_runs.discard)

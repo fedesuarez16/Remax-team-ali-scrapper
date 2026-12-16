@@ -14,6 +14,8 @@ Lo que fija este archivo:
 - La pausa de revisión de inmobiliarias (flujo histórico) no espera a un humano
   que no existe: se reanuda sin elegir ninguna, con lo que ya trajeron los
   portales.
+- La búsqueda queda en el historial del sidebar con su `job_id`, igual que las
+  que se lanzan desde la web; si guardarla falla, la búsqueda sigue igual.
 """
 from __future__ import annotations
 
@@ -52,7 +54,15 @@ class _Table:
     def in_(self, *_a: Any, **_kw: Any) -> '_Table':
         return self
 
+    def ilike(self, *_a: Any, **_kw: Any) -> '_Table':
+        return self
+
+    def order(self, *_a: Any, **_kw: Any) -> '_Table':
+        return self
+
     async def execute(self) -> _Res:
+        if self._name in self._sb.broken:
+            raise RuntimeError(f'{self._name} caída')
         return _Res([])
 
 
@@ -60,6 +70,7 @@ class _RecordingSupabase:
     def __init__(self) -> None:
         self.inserts: list[tuple[str, dict[str, Any]]] = []
         self.updates: list[tuple[str, dict[str, Any]]] = []
+        self.broken: set[str] = set()
 
     def table(self, name: str) -> _Table:
         return _Table(self, name)
@@ -116,8 +127,7 @@ async def test_returns_job_id_before_search_finishes(monkeypatch) -> None:
     )
 
     assert job_id
-    [(table, row)] = sb.inserts
-    assert table == 'scraping_jobs'
+    [row] = [r for t, r in sb.inserts if t == 'scraping_jobs']
     assert row['id'] == job_id and row['query_raw'] == 'casa en Gonnet'
     # Fuentes por defecto, con la clave `inmobiliarias` → registro preciso,
     # sin descubrimiento por Google Maps.
@@ -191,6 +201,29 @@ async def test_start_endpoint_still_creates_job(monkeypatch) -> None:
         res = await client.post('/api/v1/scraping/start', json={'query': 'depto en La Plata'})
 
     assert res.status_code == 200
-    [(_, row)] = sb.inserts
+    [row] = [r for t, r in sb.inserts if t == 'scraping_jobs']
     assert row['id'] == res.json()['job_id']
     assert row['estado'] == 'pending'
+
+
+async def test_headless_search_is_saved_in_history(monkeypatch) -> None:
+    _use_graph(monkeypatch, _ScriptedGraph([[_custom('done', {'total_count': 1})]]))
+    sb = _RecordingSupabase()
+
+    job_id = await api.launch_search_headless(sb, None, 'casa en Gonnet')
+    await _settle()
+
+    history = [r for t, r in sb.inserts if t == 'search_history']
+    assert history == [{'query': 'casa en Gonnet', 'zona': None, 'job_id': job_id}]
+
+
+async def test_history_failure_does_not_break_the_search(monkeypatch) -> None:
+    _use_graph(monkeypatch, _ScriptedGraph([[_custom('done', {'total_count': 1})]]))
+    sb = _RecordingSupabase()
+    sb.broken.add('search_history')
+
+    job_id = await api.launch_search_headless(sb, None, 'casa en Gonnet')
+    await _settle()
+
+    assert job_id
+    assert any(p.get('estado') == 'done' for _, p in sb.updates)
