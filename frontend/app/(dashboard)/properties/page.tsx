@@ -4,7 +4,6 @@ import dynamic from 'next/dynamic'
 import { useSearchParams } from 'next/navigation'
 import { Check, ChevronLeft, ChevronRight, Database, Loader2, MapPinOff, RefreshCw } from 'lucide-react'
 import { PropertyCard } from '@/components/chat/PropertyCard'
-import { SelectCheckbox } from '@/components/properties/SelectCheckbox'
 import { EnviarFichasBar } from '@/components/properties/EnviarFichasBar'
 import type { Property } from '@/hooks/useSSEStream'
 import { estaUbicada } from '@/lib/geo'
@@ -130,15 +129,13 @@ function PropertiesPage() {
         }}
         className={cn(
           'relative scroll-m-4 rounded-2xl transition',
-          isSel && 'ring-2 ring-foreground ring-offset-2 ring-offset-background',
           isActive && !isSel && 'ring-2 ring-blue-600 ring-offset-2 ring-offset-background'
         )}
       >
-        <SelectCheckbox selected={isSel} onToggle={() => toggle(key)} />
         {!ubicada && (
           <span
             title="Sin ubicación: no aparece en el mapa"
-            className="absolute bottom-2 right-2 z-20 flex size-6 items-center justify-center rounded-md border border-border bg-background/90 text-muted-foreground backdrop-blur-sm"
+            className="absolute right-3 top-12 z-20 flex size-6 items-center justify-center rounded-md border border-border bg-background/90 text-muted-foreground backdrop-blur-sm"
           >
             <MapPinOff className="size-3.5" />
           </span>
@@ -147,6 +144,9 @@ function PropertiesPage() {
           p={p}
           onSelect={ubicada ? () => selectFromList(p.id!) : undefined}
           onIndicadoresChange={p.id ? (next) => setIndicadores(p.id!, next) : undefined}
+          selected={isSel}
+          onToggleSelect={() => toggle(key)}
+          onDeleted={(id) => onDeleted([id])}
         />
       </div>
     )

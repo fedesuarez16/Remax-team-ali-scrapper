@@ -2,10 +2,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Loader2, Search, Sparkles, X } from 'lucide-react'
 import { PropertyCard } from '@/components/chat/PropertyCard'
-import { SelectCheckbox } from '@/components/properties/SelectCheckbox'
 import { EnviarFichasBar } from '@/components/properties/EnviarFichasBar'
 import type { Property } from '@/hooks/useSSEStream'
-import { cn } from '@/lib/utils'
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000'
 
@@ -229,28 +227,13 @@ export default function SearchPage() {
               const key = keyFor(r, i)
               const isSel = selected.has(key)
               return (
-              <div
+              <PropertyCard
                 key={key}
-                className={cn(
-                  'relative rounded-2xl transition',
-                  isSel && 'ring-2 ring-foreground ring-offset-2 ring-offset-background'
-                )}
-              >
-                <SelectCheckbox selected={isSel} onToggle={() => toggle(key)} />
-                <div className="absolute right-2 top-2 z-10 rounded-full bg-foreground px-2 py-0.5 text-xs font-semibold text-background">
-                  {r.score}%
-                </div>
-                <PropertyCard p={r.property} />
-                {r.match_reasons.length > 0 && (
-                  <div className="mt-1 flex flex-wrap gap-1 px-1">
-                    {r.match_reasons.map((reason, j) => (
-                      <span key={j} className="rounded-md bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-                        {reason}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
+                p={{ ...r.property, match_score: r.score, match_reasons: r.match_reasons }}
+                selected={isSel}
+                onToggleSelect={() => toggle(key)}
+                onDeleted={(id) => onDeleted([id])}
+              />
               )
             })}
           </div>

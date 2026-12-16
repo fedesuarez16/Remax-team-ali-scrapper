@@ -12,6 +12,9 @@ export type Property = {
   tipo_operacion: string; tipo_propiedad: string; ambientes: number | null
   banos: number | null; cocheras: number | null; piso: number | null; expensas: number | null
   m2_total: number | null; antiguedad: number | null; amenities: string[]
+  m2_cubiertos?: number | null; dormitorios?: number | null
+  /** Cuándo entró a la base: el "Hace X horas" de la tarjeta. */
+  created_at?: string | null
   destacados?: { label: string; value: string }[]
   imagenes: string[]; fuente: string; url_origen: string | null
   confianza_extraccion: number
