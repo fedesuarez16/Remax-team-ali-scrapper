@@ -144,6 +144,13 @@ class Settings(BaseSettings):
     REMAX_MAX_PAGES: int = 0             # pages per RE/MAX search (API serves 3300+; verified live)
     REMAX_PAGE_SIZE: int = 200           # items per RE/MAX API page — 200 is the max the API honours
     REMAX_UNLOCATED_MAX_PAGES: int = 15  # ceiling ONLY for the nationwide fallback (zona unresolved)
+    # La API de RE/MAX está detrás de un AWS WAF que corta a todo lo que no sea
+    # un browser real desde IP residencial (medido 2026-12-16). `true` la
+    # consulta con fetch() dentro de www.remax.com.ar, en un browser de Apify
+    # con proxy residencial AR: ~USD 0,01-0,03 por corrida. `false` = httpx
+    # directo, que hoy recibe 403.
+    REMAX_USE_APIFY: bool = True
+    REMAX_APIFY_ACTOR: str = 'apify~playwright-scraper'
     MERCADOLIBRE_MAX_PAGES: int = 0      # páginas por búsqueda de MercadoLibre (48 tarjetas c/u, ~2 MB por página vía proxy residencial). 0 = sin tope.
     INMOBUSQUEDA_MAX_PAGES: int = 0      # pages per InmoBusqueda search (15 items each)
     MUDAFY_MAX_PAGES: int = 0            # pages per Mudafy search (25 items each)

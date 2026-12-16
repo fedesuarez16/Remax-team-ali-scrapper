@@ -27,9 +27,13 @@ from app.services.apify import (
     _next_proxy_session,
     _playwright_proxy,
     _proxy_with_session,
+    _remax_photo_urls,
     fetch_page_html_via_actor,
     harvest_page_images,
     inmobusqueda_get,
+    is_remax_url,
+    remax_listing_from_url,
+    remax_listing_text,
     render_page_html,
 )
 from app.services.ficha import _parse_zonaprop_pictures, is_zonaprop_url, portal_gallery_from_url
@@ -305,7 +309,18 @@ async def _fetch_zonaprop_html(url: str) -> str:
 
 async def _fetch_page(url: str) -> tuple[str, list[str]]:
     """Fetch the ficha and return (visible text, server-HTML gallery)."""
-    html = await _fetch_html(url)
+    try:
+        html = await _fetch_html(url)
+    except Exception:
+        # RE/MAX tiene plan B: su API sirve el aviso entero, y el actor de
+        # Apify la lee desde un browser aunque el sitio nos bloquee. Las
+        # fotos salen de ahí completas, no la única del og:image.
+        if not is_remax_url(url):
+            raise
+        item = await remax_listing_from_url(url)
+        if not item:
+            raise
+        return remax_listing_text(item)[:8000], _remax_photo_urls(item)
     # anchor_to_og: la ficha es UNA propiedad, así que las fotos que no comparten
     # el directorio del og:image son de otra (bloques de "similares", widgets).
     # ZonaProp's full gallery is embedded in this SAME document. A second GET

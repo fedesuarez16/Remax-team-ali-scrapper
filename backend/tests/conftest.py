@@ -36,6 +36,18 @@ def no_real_network(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(httpx.HTTPTransport, 'handle_request', _blocked_sync)
 
 
+@pytest.fixture(autouse=True)
+def remax_direct(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RE/MAX va por el actor de Apify en producción, pero los tests de su
+    lógica (paginación, zona, normalizador) fakean `httpx.AsyncClient` del
+    camino directo. Los tests del actor prenden el flag ellos mismos."""
+    from app.core.config import settings
+    from app.services import apify
+    monkeypatch.setattr(settings, 'REMAX_USE_APIFY', False)
+    # Caché de avisos por slug: sin esto un test hereda el aviso de otro.
+    monkeypatch.setattr(apify, '_REMAX_SLUG_CACHE', {})
+
+
 @pytest.fixture()
 def apify_zonaprop(monkeypatch: pytest.MonkeyPatch) -> None:
     """Route ZonaProp back through the Apify actor.

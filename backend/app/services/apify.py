@@ -3348,36 +3348,232 @@ def _remax_photo_urls(item: dict[str, Any]) -> list[str]:
 _REMAX_LISTING_SLUG_RE = re.compile(r'remax\.com\.ar/listings/([^/?#]+)', re.I)
 
 
-async def remax_gallery_from_url(url: str) -> list[str]:
-    """Galería completa de una ficha de RE/MAX, por su API pública.
+_REMAX_HEADERS = {
+    'User-Agent': (
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+    ),
+    'Accept': 'application/json, text/plain, */*',
+    'Accept-Language': 'es-AR,es;q=0.9',
+    'Origin': 'https://www.remax.com.ar',
+    'Referer': 'https://www.remax.com.ar/',
+}
+
+
+def _remax_client(timeout: float) -> httpx.AsyncClient:
+    """Cliente del camino DIRECTO a la API de RE/MAX (`REMAX_USE_APIFY=false`).
+
+    Sin proxy a propósito: el WAF corta a httpx igual por IPs residenciales
+    (6 de 6 con 403, medido 2026-12-16), así que pasar por el proxy sólo
+    gastaría GB pagos. El camino que funciona es `_remax_browser_jobs`.
+    """
+    return httpx.AsyncClient(timeout=timeout, follow_redirects=True, headers=_REMAX_HEADERS)
+
+
+# ── RE/MAX vía browser de Apify ────────────────────────────────────────────────
+#
+# La API está detrás de un AWS WAF que corta por cliente Y por IP (medido
+# 2026-12-16): httpx por 6 IPs residenciales AR → 403; playwright-scraper por
+# datacenter → 403 ya en el sitio; playwright-scraper por residencial AR → 200.
+# Así que el actor abre www.remax.com.ar UNA vez y desde adentro de la página
+# corre `fetch()` contra la API, con los mismos parámetros del camino directo.
+# Devuelve un registro por aviso crudo; la normalización sigue en Python.
+#
+# Sin `credentials: 'include'`: con cookies el CORS de la API rechaza el fetch
+# ("Failed to fetch", medido). Imágenes, fuentes, CSS y trackers se bloquean
+# porque el proxy residencial se cobra por GB: bajó de ~3,5 MB a ~1,4 MB.
+_REMAX_START_URL = 'https://www.remax.com.ar/listings/buy?page=0&pageSize=24'
+
+_REMAX_PRE_NAV_HOOKS = r"""[async ({ page }) => {
+  await page.route('**/*', (route) => {
+    const req = route.request();
+    const blocked = ['image', 'font', 'media', 'stylesheet'].includes(req.resourceType())
+      || /facebook|clarity|bing|doubleclick|google-analytics|googletagmanager|hotjar/.test(req.url());
+    return blocked ? route.abort() : route.continue();
+  });
+}]"""
+
+_REMAX_PAGE_FUNCTION = r"""async function pageFunction(context) {
+  const { page, request } = context;
+  const jobs = request.userData.jobs || [];
+  await page.waitForTimeout(3000);
+  return await page.evaluate(async (jobs) => {
+    const base = 'https://api-ar.redremax.com/remaxweb-ar/api';
+    const out = [];
+    const getJson = async (url) => {
+      try {
+        const r = await fetch(url);
+        let body = null;
+        try { body = await r.json(); } catch (e) {}
+        return { status: r.status, body };
+      } catch (e) {
+        return { status: 0, body: null };
+      }
+    };
+    for (let j = 0; j < jobs.length; j++) {
+      const job = jobs[j];
+      if (job.kind === 'geo') {
+        const r = await getJson(
+          base + '/search/findAll/' + encodeURIComponent(job.query) + '?level=1');
+        const geo = ((r.body || {}).data || {}).geoSearch || [];
+        out.push({ job: j, kind: 'geo', status: r.status, geoSearch: geo });
+        continue;
+      }
+      if (job.kind === 'slug') {
+        const r = await getJson(
+          base + '/listings/findBySlug/' + encodeURIComponent(job.slug));
+        out.push({ job: j, kind: 'slug', status: r.status, item: (r.body || {}).data || null });
+        continue;
+      }
+      let n = 0;
+      let status = 0;
+      while (job.maxPages <= 0 || n < job.maxPages) {
+        const qs = new URLSearchParams();
+        for (const [k, v] of Object.entries(job.params)) {
+          for (const x of (Array.isArray(v) ? v : [v])) qs.append(k, String(x));
+        }
+        qs.set('page', String(n));
+        const r = await getJson(base + '/listings/findAllWithEntrepreneurships?' + qs);
+        status = r.status;
+        const paging = (r.body || {}).data || {};
+        const items = paging.data || [];
+        if (r.status !== 200 || !items.length) break;
+        for (const item of items) out.push({ job: j, kind: 'item', item });
+        n += 1;
+        if (n >= (paging.totalPages || 0)) break;
+      }
+      out.push({ job: j, kind: 'end', pages: n, status });
+    }
+    return out;
+  }, jobs);
+}"""
+
+
+def _remax_via_apify() -> bool:
+    """¿Se consulta RE/MAX con el actor? Sin token, en mock o con Apify
+    apagado no hay actor posible y queda el camino directo."""
+    from app.core.config import settings
+    return bool(
+        settings.REMAX_USE_APIFY and settings.APIFY_API_TOKEN
+        and not settings.APIFY_USE_MOCK and not settings.APIFY_DISABLED
+    )
+
+
+def _remax_actor_input(jobs: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        'startUrls': [{'url': _REMAX_START_URL, 'userData': {'jobs': jobs}}],
+        'pageFunction': _REMAX_PAGE_FUNCTION,
+        'preNavigationHooks': _REMAX_PRE_NAV_HOOKS,
+        'proxyConfiguration': {
+            'useApifyProxy': True, 'apifyProxyGroups': ['RESIDENTIAL'], 'apifyProxyCountry': 'AR',
+        },
+        'maxRequestsPerCrawl': 1,
+        # El default `networkidle` no llega nunca: la SPA sigue pidiendo cosas y
+        # el primer goto se colgaba los 90 s del timeout (medido en el log).
+        # La API solo necesita el origen de www.remax.com.ar cargado.
+        'waitUntil': 'domcontentloaded',
+        # El primer intento a veces cae con ERR_NETWORK_CHANGED (medido).
+        'maxRequestRetries': 2,
+        'pageLoadTimeoutSecs': 45,
+        'pageFunctionTimeoutSecs': 240,
+    }
+
+
+async def _remax_browser_jobs(source: str, jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Corre `jobs` en un browser de Apify sobre www.remax.com.ar.
+
+    Una sola corrida para todos los jobs: el costo es abrir el browser, no los
+    fetch. Pasa por `_run_actor`, así que respeta el tope de gasto por búsqueda
+    y anota el costo en el ledger. Los errores se propagan.
+    """
+    from app.core.config import settings
+    service = ApifyService(api_token=settings.APIFY_API_TOKEN)
+    try:
+        return await service._run_actor(
+            source, settings.REMAX_APIFY_ACTOR, _remax_actor_input(jobs),
+            run_params={'memory': 2048},
+        )
+    finally:
+        await service._client.aclose()
+
+
+# Aviso crudo por slug. La ficha pide datos y galería por caminos separados
+# (importer → portal_gallery_from_url), y cada corrida del actor cuesta: el
+# segundo pedido del mismo aviso sale de acá. Acotado para no crecer sin fin.
+_REMAX_SLUG_CACHE: dict[str, dict[str, Any]] = {}
+_REMAX_SLUG_CACHE_MAX = 200
+
+
+def is_remax_url(url: str) -> bool:
+    return bool(_REMAX_LISTING_SLUG_RE.search(url or ''))
+
+
+async def remax_listing_from_url(
+    url: str, *, allow_escalation: bool = True,
+) -> dict[str, Any] | None:
+    """El aviso de RE/MAX tal como lo sirve su API (`findBySlug`), o None.
+
+    Con el actor prendido va por el browser de Apify; `allow_escalation=False`
+    (el harvest masivo de galerías) nunca lo paga. None ante cualquier falla:
+    es un complemento y no puede tumbar un import. Sólo se cachea lo hallado.
+    """
+    m = _REMAX_LISTING_SLUG_RE.search(url or '')
+    if not m:
+        return None
+    slug = m.group(1)
+    if slug in _REMAX_SLUG_CACHE:
+        return _REMAX_SLUG_CACHE[slug]
+
+    item: Any = None
+    try:
+        if _remax_via_apify():
+            if not allow_escalation:
+                return None
+            records = await _remax_browser_jobs('ficha_propio', [{'kind': 'slug', 'slug': slug}])
+            rec = next((r for r in records if r.get('kind') == 'slug'), None)
+            if rec and rec.get('status') == 200:
+                item = rec.get('item')
+        else:
+            async with _remax_client(20) as client:
+                resp = await client.get(f'{_REMAX_API_BASE}/listings/findBySlug/{slug}')
+                resp.raise_for_status()
+                data = resp.json()
+            item = data.get('data') if isinstance(data, dict) else None
+    except Exception:
+        return None
+    if not isinstance(item, dict):
+        return None
+    if len(_REMAX_SLUG_CACHE) >= _REMAX_SLUG_CACHE_MAX:
+        _REMAX_SLUG_CACHE.pop(next(iter(_REMAX_SLUG_CACHE)))
+    _REMAX_SLUG_CACHE[slug] = item
+    return item
+
+
+async def remax_gallery_from_url(url: str, allow_escalation: bool = True) -> list[str]:
+    """Galería completa de una ficha de RE/MAX, por su API.
 
     remax.com.ar es una SPA de Angular: el HTML servido — aun renderizado con
     Playwright — trae UNA sola URL de foto, la del `og:image`. El resto las pide
-    el front por API después de hidratar, así que NO están en el DOM y ningún
-    scraping las va a encontrar. Verificado en vivo sobre una ficha real: 380KB
-    de HTML, 3 URLs de imagen, dos de ellas banderas de países.
-
-    La misma API pública que usa `_scrape_remax_api` sirve el aviso completo por
-    slug, y `_remax_photo_urls` ya arma las URLs del CDN. Es el mismo patrón que
-    `ficha._mercadolibre_gallery`: cuando el portal tiene API oficial, se le
-    pregunta a la API en vez de pelearse con el DOM.
+    el front por API después de hidratar, así que NO están en el DOM. La API
+    sirve el aviso completo por slug y `_remax_photo_urls` arma las URLs del CDN.
 
     Devuelve ``[]`` ante cualquier fallo — la galería es un extra y no puede
     tumbar un import que ya tiene los datos de la propiedad.
     """
-    m = _REMAX_LISTING_SLUG_RE.search(url or '')
-    if not m:
-        return []
-    slug = m.group(1)
-    try:
-        async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
-            resp = await client.get(f'{_REMAX_API_BASE}/listings/findBySlug/{slug}')
-            resp.raise_for_status()
-            data = resp.json()
-    except Exception:
-        return []
-    item = data.get('data') if isinstance(data, dict) else None
-    return _remax_photo_urls(item) if isinstance(item, dict) else []
+    item = await remax_listing_from_url(url, allow_escalation=allow_escalation)
+    return _remax_photo_urls(item) if item else []
+
+
+def remax_listing_text(item: Mapping[str, Any]) -> str:
+    """El aviso de la API como texto para el extractor de fichas.
+
+    Es el plan B del import cuando el HTML de la ficha no se puede leer: el
+    extractor ya sabe sacar la propiedad de texto libre, y el JSON del aviso
+    trae todo lo que la página muestra. Las fotos y el agente no aportan a la
+    extracción y sólo gastan tokens."""
+    import json
+    datos = {k: v for k, v in item.items() if k not in ('photos', 'associate', 'videos')}
+    return json.dumps(datos, ensure_ascii=False, default=str)
 
 
 def _norm_remax(
@@ -3475,47 +3671,75 @@ async def _remax_resolve_location(zona: str) -> str | None:
     if cache_key in _REMAX_LOCATION_CACHE:
         return _REMAX_LOCATION_CACHE[cache_key]
 
-    location: str | None = None
     try:
-        from urllib.parse import quote
-        async with httpx.AsyncClient(timeout=8) as client:
-            resp = await client.get(
-                f'{_REMAX_API_BASE}/search/findAll/{quote(query_parts[0])}',
-                params={'level': 1},
-            )
-            resp.raise_for_status()
-            geo_results = (resp.json().get('data') or {}).get('geoSearch') or []
-        wanted = [_slugify(p) for p in query_parts]
-        best_rank: tuple[int, int] | None = None
-        for idx, entry in enumerate(geo_results):
-            label = re.sub(r'</?b>', '', str(entry.get('label') or ''))
-            label_slug = _slugify(label)
-            if not all(part in label_slug for part in wanted):
-                continue
-            resolved = _remax_location_slot(entry)
-            if resolved is None:
-                continue
-            slot, loc_id = resolved
-            # An exact head is the strong signal, and among those the DEEPEST
-            # slot wins — that is what picks "La Plata, La Plata" (the
-            # localidad, `cityId`) over "La Plata, Buenos Aires" (the partido,
-            # `countyId`). Without an exact head the portal simply spells the
-            # zona more fully than the user did ("Gonnet" → "Manuel B
-            # Gonnet"), so its own relevance order decides.
-            #
-            # Depth is read off the SLOT, not the autocomplete `level`: a
-            # gated community and a barrio share level 4 and only their id
-            # field tells them apart.
-            rank = (1, slot) if _slugify(label.split(',')[0]) == wanted[0] else (0, -idx)
-            if best_rank is None or rank > best_rank:
-                best_rank = rank
-                slots = [''] * _REMAX_LOCATION_SLOTS
-                slots[slot] = loc_id
-                location = 'in:' + ':'.join(slots)
+        geo_results = await _remax_geo_search(query_parts[0])
+    except ApifyBudgetExceeded:
+        raise
     except Exception:
         return None  # transient failure — don't cache, retry next search
+    if geo_results is None:
+        return None
 
+    location = _remax_pick_location(query_parts, geo_results)
     _REMAX_LOCATION_CACHE[cache_key] = location
+    return location
+
+
+async def _remax_geo_search(query: str) -> list[dict[str, Any]] | None:
+    """Resultados crudos del autocomplete de RE/MAX, o None si la API no
+    respondió 200 (no es un "no existe": no se cachea)."""
+    if _remax_via_apify():
+        records = await _remax_browser_jobs('remax', [{'kind': 'geo', 'query': query}])
+        for rec in records:
+            if rec.get('kind') == 'geo':
+                if rec.get('status') != 200:
+                    return None
+                return list(rec.get('geoSearch') or [])
+        return None
+
+    from urllib.parse import quote
+    async with _remax_client(8) as client:
+        resp = await client.get(
+            f'{_REMAX_API_BASE}/search/findAll/{quote(query)}',
+            params={'level': 1},
+        )
+        resp.raise_for_status()
+        return list((resp.json().get('data') or {}).get('geoSearch') or [])
+
+
+def _remax_pick_location(
+    query_parts: list[str], geo_results: list[dict[str, Any]],
+) -> str | None:
+    """El candidato del autocomplete por el que se filtra (ver el docstring
+    de `_remax_resolve_location`), o None si ninguno es confiable."""
+    location: str | None = None
+    wanted = [_slugify(p) for p in query_parts]
+    best_rank: tuple[int, int] | None = None
+    for idx, entry in enumerate(geo_results):
+        label = re.sub(r'</?b>', '', str(entry.get('label') or ''))
+        label_slug = _slugify(label)
+        if not all(part in label_slug for part in wanted):
+            continue
+        resolved = _remax_location_slot(entry)
+        if resolved is None:
+            continue
+        slot, loc_id = resolved
+        # An exact head is the strong signal, and among those the DEEPEST
+        # slot wins — that is what picks "La Plata, La Plata" (the
+        # localidad, `cityId`) over "La Plata, Buenos Aires" (the partido,
+        # `countyId`). Without an exact head the portal simply spells the
+        # zona more fully than the user did ("Gonnet" → "Manuel B
+        # Gonnet"), so its own relevance order decides.
+        #
+        # Depth is read off the SLOT, not the autocomplete `level`: a
+        # gated community and a barrio share level 4 and only their id
+        # field tells them apart.
+        rank = (1, slot) if _slugify(label.split(',')[0]) == wanted[0] else (0, -idx)
+        if best_rank is None or rank > best_rank:
+            best_rank = rank
+            slots = [''] * _REMAX_LOCATION_SLOTS
+            slots[slot] = loc_id
+            location = 'in:' + ':'.join(slots)
     return location
 
 
@@ -3557,21 +3781,55 @@ async def _scrape_remax_api(
 
     results: list[RawProperty] = []
     seen: set[str] = set()
-    async with httpx.AsyncClient(timeout=20) as client:
-        # `eq=officeId:<uuid>` is the native API filter. One request chain per
-        # office keeps Roble and Roble II together without admitting any other
-        # franchise from the national portal.
-        for office_id in office_ids or (None,):
+
+    def _collect(item: dict[str, Any], office_id: str | None) -> None:
+        associate = item.get('associate') or {}
+        if office_id and associate.get('officeId') != office_id:
+            return
+        if not _remax_matches_zona(item, zona):
+            return
+        prop = _norm_remax(item, zona, source_id)
+        key = str(prop.url_origen or '') if prop else ''
+        if prop is not None and key not in seen:
+            seen.add(key)
+            results.append(prop)
+
+    def _base_params(office_id: str | None) -> dict[str, Any]:
+        params: dict[str, Any] = {
+            'pageSize': page_size, 'sort': '-createdAt', 'in': in_params,
+        }
+        if location:
+            params['locations'] = location
+        if office_id:
+            params['eq'] = f'officeId:{office_id}'
+        return params
+
+    # `eq=officeId:<uuid>` is the native API filter. One request chain per
+    # office keeps Roble and Roble II together without admitting any other
+    # franchise from the national portal.
+    offices: tuple[str | None, ...] = office_ids or (None,)
+
+    if _remax_via_apify():
+        # Toda la paginación corre adentro del browser, en UNA corrida.
+        jobs = [
+            {'kind': 'listings', 'params': _base_params(o), 'maxPages': max_pages}
+            for o in offices
+        ]
+        for rec in await _remax_browser_jobs(source_id, jobs):
+            if rec.get('kind') != 'item' or not isinstance(rec.get('item'), dict):
+                continue
+            job = rec.get('job')
+            if not isinstance(job, int) or not 0 <= job < len(offices):
+                continue
+            _collect(rec['item'], offices[job])
+        await on_progress(source_id, 'done', len(results))
+        return results
+
+    async with _remax_client(20) as client:
+        for office_id in offices:
             page = 0
             while max_pages <= 0 or page < max_pages:
-                params: dict[str, Any] = {
-                    'page': page, 'pageSize': page_size,
-                    'sort': '-createdAt', 'in': in_params,
-                }
-                if location:
-                    params['locations'] = location
-                if office_id:
-                    params['eq'] = f'officeId:{office_id}'
+                params = {'page': page, **_base_params(office_id)}
                 try:
                     resp = await client.get(
                         f'{_REMAX_API_BASE}/listings/findAllWithEntrepreneurships',
@@ -3591,16 +3849,7 @@ async def _scrape_remax_api(
                     break
 
                 for item in items:
-                    associate = item.get('associate') or {}
-                    if office_id and associate.get('officeId') != office_id:
-                        continue
-                    if not _remax_matches_zona(item, zona):
-                        continue
-                    prop = _norm_remax(item, zona, source_id)
-                    key = str(prop.url_origen or '') if prop else ''
-                    if prop is not None and key not in seen:
-                        seen.add(key)
-                        results.append(prop)
+                    _collect(item, office_id)
 
                 if page + 1 >= paging.get('totalPages', 0):
                     break
@@ -4950,6 +5199,7 @@ class ApifyService(BaseApifyService):
         source: str,
         actor_id: str,
         input_data: dict[str, Any],
+        run_params: Mapping[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         run_url = f'{_APIFY_BASE}/acts/{actor_id}/runs'
 
@@ -4959,7 +5209,10 @@ class ApifyService(BaseApifyService):
         _budget_stop(source)
 
         # Start run
-        resp = await self._client.post(run_url, json=input_data)
+        if run_params:
+            resp = await self._client.post(run_url, json=input_data, params=dict(run_params))
+        else:
+            resp = await self._client.post(run_url, json=input_data)
         resp.raise_for_status()
         run_id = resp.json()['data']['id']
 

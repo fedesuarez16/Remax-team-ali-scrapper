@@ -443,7 +443,7 @@ async def portal_gallery_from_url(url: str, allow_escalation: bool = True) -> li
         return await _zonaprop_gallery(url, allow_escalation)
     if 'remax' in host:
         from app.services.apify import remax_gallery_from_url
-        return await remax_gallery_from_url(url)
+        return await remax_gallery_from_url(url, allow_escalation)
     if 'century21' in host:
         # El listado sirve 10 miniaturas aunque el aviso tenga 22 fotos; la
         # ficha las trae todas por la misma API.
