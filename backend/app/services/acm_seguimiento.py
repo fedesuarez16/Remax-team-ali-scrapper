@@ -48,7 +48,7 @@ from app.services.cleaner import (
     _visible_text,
     is_due,
 )
-from app.services.indicadores import URL_NO_IDENTIFICA
+from app.services.indicadores import URL_NO_IDENTIFICA, misma_publicacion
 
 logger = logging.getLogger(__name__)
 
@@ -241,7 +241,8 @@ async def _grupo(sb: Any, base: dict[str, Any]) -> list[dict[str, Any]]:
         return [base]
     res = await sb.table('properties').select('*').eq('url_origen', base['url_origen']).eq(
         'tipo_operacion', base.get('tipo_operacion')).order('timestamp_scrapeo').execute()
-    filas = [p for p in res.data or [] if p.get('fuente') not in URL_NO_IDENTIFICA]
+    # `misma_publicacion` y no sólo la URL: RE/MAX reutiliza URLs entre avisos.
+    filas = [p for p in res.data or [] if p['id'] == base.get('id') or misma_publicacion(base, p)]
     filas.sort(key=lambda p: (p.get('timestamp_scrapeo') or '', p.get('created_at') or ''))
     return filas or [base]
 

@@ -52,6 +52,9 @@ class RawProperty(BaseModel):
     amenities: list[str] = Field(default_factory=list)
     imagenes: list[str] = Field(default_factory=list)
     url_origen: str | None = None
+    # Id del aviso en el portal, cuando la URL no alcanza para identificarlo
+    # (RE/MAX reutiliza URLs entre avisos). Ver `misma_publicacion`.
+    portal_id: str | None = None
     raw: dict = Field(default_factory=dict)
 
 
@@ -77,6 +80,7 @@ class NormalizedProperty(BaseModel):
     imagenes: list[str] = Field(default_factory=list)
     fuente: Fuente
     url_origen: str | None = None
+    portal_id: str | None = None
     lat: float | None = None
     lng: float | None = None
     confianza_extraccion: float = 0.8

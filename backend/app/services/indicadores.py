@@ -86,7 +86,16 @@ def misma_publicacion(a: dict[str, Any], b: dict[str, Any]) -> bool:
         and a.get('tipo_operacion') == b.get('tipo_operacion')
         and a.get('fuente') not in URL_NO_IDENTIFICA
         and b.get('fuente') not in URL_NO_IDENTIFICA
+        and _mismo_portal_id(a, b)
     )
+
+
+def _mismo_portal_id(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """RE/MAX reutiliza URLs: con el id del aviso en las DOS filas, manda el
+    id. Si a alguna le falta (filas de antes de `portal_id`), rige la URL,
+    para no partir el historial de precio que ya existía."""
+    ida, idb = a.get('portal_id'), b.get('portal_id')
+    return not ida or not idb or ida == idb
 
 
 def _cambio_precio(prop: dict[str, Any], historial: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -204,7 +213,7 @@ async def adjuntar(sb: Any, props: list[dict[str, Any]], now: datetime | None = 
         try:
             historial = await _select_in(
                 sb, 'properties',
-                'id,fuente,url_origen,tipo_operacion,precio,moneda,timestamp_scrapeo',
+                'id,fuente,url_origen,portal_id,tipo_operacion,precio,moneda,timestamp_scrapeo',
                 'url_origen', urls,
             )
         except Exception as exc:
@@ -235,7 +244,7 @@ async def ids_misma_publicacion(sb: Any, prop: dict[str, Any]) -> list[str]:
         return [own]
     res = await (
         sb.table('properties')
-        .select('id,fuente,url_origen,tipo_operacion')
+        .select('id,fuente,url_origen,portal_id,tipo_operacion')
         .eq('url_origen', url)
         .eq('tipo_operacion', prop.get('tipo_operacion'))
         .execute()

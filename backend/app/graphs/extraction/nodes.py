@@ -621,7 +621,7 @@ def normalize_properties(state: ScrapingState) -> dict[str, Any]:
             piso=r.piso, expensas=r.expensas,
             m2_total=r.m2_total, m2_cubiertos=r.m2_cubiertos,
             antiguedad=r.antiguedad, amenities=r.amenities, imagenes=r.imagenes,
-            fuente=r.fuente, url_origen=r.url_origen,
+            fuente=r.fuente, url_origen=r.url_origen, portal_id=r.portal_id,
             lat=point[0] if point else None, lng=point[1] if point else None,
         ))
     return {'normalized_properties': out}
@@ -806,6 +806,7 @@ def _prop_to_dict(p: NormalizedProperty, job_id: str | None) -> dict[str, Any]:
         'antiguedad': _fits('antiguedad', p.antiguedad, d),
         'amenities': p.amenities, 'imagenes': p.imagenes,
         'fuente': p.fuente, 'url_origen': p.url_origen, 'scraping_job_id': job_id,
+        'portal_id': p.portal_id,
         'lat': p.lat, 'lng': p.lng,
         'geocoded_at': datetime.now(timezone.utc).isoformat()
         if p.lat is not None and p.lng is not None else None,
@@ -912,6 +913,32 @@ def _dedup_triple(
     `precio` coerced so a Decimal from Postgres and a float from the scraper
     compare equal."""
     return (direccion, float(precio) if precio is not None else None, tipo_operacion)
+
+
+async def _fill_missing_portal_ids(sb: Any, props: list[NormalizedProperty]) -> None:
+    """Escribe el `portal_id` en filas guardadas antes de que existiera.
+
+    Mismo hueco que `_fill_missing_images`: el upsert insert-ignore descarta la
+    fila re-scrapeada de un aviso que no cambió, y la vieja se queda sin id.
+    Matchea por la clave de dedup COMPLETA (no sólo la URL): una fila de la
+    misma URL con otra dirección o precio puede ser el aviso anterior que
+    ocupaba esa URL, y no debe heredar el id del nuevo. Una RPC por corrida.
+    Best-effort: una falla acá no tumba la búsqueda.
+    """
+    filas = [
+        {
+            'url_origen': p.url_origen, 'direccion': p.direccion,
+            'precio': float(p.precio) if p.precio is not None else None,
+            'tipo_operacion': p.tipo_operacion, 'portal_id': p.portal_id,
+        }
+        for p in props if p.url_origen and p.portal_id
+    ]
+    if sb is None or not filas:
+        return
+    try:
+        await sb.rpc('properties_completar_portal_id', {'filas': filas}).execute()
+    except Exception as exc:
+        _log.warning('_fill_missing_portal_ids failed: %s', exc)
 
 
 async def _fill_missing_coordinates(sb: Any, props: list[NormalizedProperty]) -> None:
@@ -1096,6 +1123,7 @@ async def _upsert_properties(sb: Any, props: list[NormalizedProperty], job_id: s
 
     await _fill_missing_images(sb, props)
     await _fill_missing_coordinates(sb, props)
+    await _fill_missing_portal_ids(sb, props)
 
     # A search's rows are geocoded from `_link_job_properties`, scoped to the
     # job — only rows that belong to no search fall back to the global pass.

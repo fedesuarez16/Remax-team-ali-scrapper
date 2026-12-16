@@ -3614,6 +3614,7 @@ def _norm_remax(
         amenities=[],
         imagenes=_remax_photo_urls(item),
         url_origen=f'https://www.remax.com.ar/listings/{item.get("slug", "")}',
+        portal_id=str(item['id']) if item.get('id') else None,
         raw={
             'source_id': source_id,
             'listing_id': str(item.get('id') or ''),

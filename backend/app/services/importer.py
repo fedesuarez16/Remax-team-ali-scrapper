@@ -375,9 +375,20 @@ async def import_property_from_url(sb: Any, url: str) -> dict[str, Any]:
     if not re.match(r'^https?://', url):
         raise ValueError('URL inválida — tiene que empezar con http(s)://')
 
-    existing = await (
-        sb.table('properties').select('*').eq('url_origen', url).limit(1).execute()
-    )
+    # RE/MAX reutiliza URLs: la fila guardada puede ser de OTRO aviso que antes
+    # ocupaba el mismo link. Sólo se reusa si es del aviso que hoy está ahí
+    # (mismo `portal_id`); si no, se lee la ficha y se guarda una fila nueva.
+    # Si la API no responde, queda la regla de siempre (por URL).
+    portal_id: str | None = None
+    if is_remax_url(url):
+        item = await remax_listing_from_url(url)
+        if item and item.get('id'):
+            portal_id = str(item['id'])
+
+    query = sb.table('properties').select('*').eq('url_origen', url)
+    if portal_id:
+        query = query.eq('portal_id', portal_id)
+    existing = await query.limit(1).execute()
     if existing.data:
         cached = existing.data[0]
         if not is_zonaprop_url(url):
@@ -454,6 +465,7 @@ async def import_property_from_url(sb: Any, url: str) -> dict[str, Any]:
         imagenes=images if is_zonaprop_url(url) else images[:_MAX_IMAGENES],
         fuente='manual',
         url_origen=url,
+        portal_id=portal_id,
         confianza_extraccion=min(1.0, filled / 6),
     )
     # Columnas de `properties` que NormalizedProperty no modela (los scrapers
