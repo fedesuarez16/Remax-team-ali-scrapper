@@ -12,6 +12,11 @@ const geist = Geist({
 export const metadata: Metadata = {
   title: "PropSearch AI",
   description: "Buscador inteligente de propiedades",
+  // Las fotos de los avisos se piden directo a los CDN de los portales, y algunos
+  // rechazan los pedidos que traen un Referer de otro sitio (el de RE/MAX
+  // responde 403 desde fines de 2026; abierta sin Referer, la misma foto carga).
+  // Ninguna parte de la app depende del Referer.
+  referrer: "no-referrer",
 };
 
 export default function RootLayout({
