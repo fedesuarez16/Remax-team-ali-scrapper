@@ -1,4 +1,4 @@
-"""Las tools de ACM del copiloto, expuestas para OTRO sistema (el copiloto del CRM).
+"""Las tools del copiloto (búsquedas y ACM), expuestas para OTRO sistema (el copiloto del CRM).
 
 El CRM tiene su propio agente (WhatsApp del equipo) y suma funciones de otros
 sistemas como herramientas que hacen fetch. Este contrato es lo que consume:
@@ -45,13 +45,13 @@ def _token(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, 'COPILOT_SERVICE_TOKEN', TOKEN)
 
 
-async def test_lists_only_acm_tool_definitions() -> None:
+async def test_lists_search_and_acm_tool_definitions() -> None:
     res = await _call('GET', '/tools')
 
     assert res.status_code == 200
     nombres = {t['name'] for t in res.json()['tools']}
-    assert 'crear_acm' in nombres and 'valuar_acm' in nombres
-    assert 'buscar_propiedades' not in nombres
+    assert {'crear_acm', 'valuar_acm'} <= nombres
+    assert {'buscar_propiedades', 'estado_busqueda', 'listar_resultados'} <= nombres
     tool = res.json()['tools'][0]
     assert set(tool) == {'name', 'description', 'input_schema'}
 
@@ -83,8 +83,27 @@ async def test_tool_error_is_reported_not_raised(monkeypatch: pytest.MonkeyPatch
     assert res.json() == {'resultado': {'error': 'No existe el ACM x.'}, 'error': True}
 
 
-async def test_non_acm_tool_is_not_exposed() -> None:
-    res = await _call('POST', '/tools/buscar_propiedades', json={'consulta': 'casa'})
+async def test_search_tool_launches_a_real_search(monkeypatch: pytest.MonkeyPatch) -> None:
+    lanzadas: list[str] = []
+
+    async def fake_launch(sb: Any, checkpointer: Any, consulta: str) -> str:
+        assert sb is not None
+        lanzadas.append(consulta)
+        return 'job-1'
+
+    monkeypatch.setattr(api, 'launch_search_headless', fake_launch)
+    monkeypatch.setattr(settings, 'FRONTEND_URL', 'https://crm.test')
+    res = await _call('POST', '/tools/buscar_propiedades', json={'consulta': 'casa en City Bell'})
+
+    assert res.status_code == 200
+    assert lanzadas == ['casa en City Bell']
+    resultado = res.json()['resultado']
+    assert resultado['job_id'] == 'job-1'
+    assert resultado['link'] == 'https://crm.test/properties?job_id=job-1'
+
+
+async def test_unknown_tool_is_404() -> None:
+    res = await _call('POST', '/tools/borrar_todo', json={})
     assert res.status_code == 404
 
 

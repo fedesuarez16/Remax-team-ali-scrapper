@@ -122,11 +122,17 @@ async def _buscar_propiedades(tool_input: dict[str, Any], deps: CopilotDeps) -> 
     if not consulta:
         return _error('La consulta está vacía.')
     job_id = await deps.launch_search(consulta)
-    return ToolResult({
+    content: dict[str, Any] = {
         'job_id': job_id,
         'estado': 'pending',
         'mensaje': 'Búsqueda lanzada. Tarda varios minutos; consultá su estado más tarde.',
-    })
+    }
+    # El link lleva el job_id: si el agente lo manda en su respuesta, queda en el
+    # historial del chat y en el próximo mensaje puede consultar el estado.
+    link = _results_link(job_id)
+    if link:
+        content['link'] = link
+    return ToolResult(content)
 
 
 async def _estado_busqueda(tool_input: dict[str, Any], deps: CopilotDeps) -> ToolResult:

@@ -18,8 +18,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.api.v1.scraping import launch_search_headless
 from app.core.config import settings
-from app.graphs.copilot.acm_tools import ACM_TOOL_DEFINITIONS
-from app.graphs.copilot.tools import CopilotDeps, execute_tool
+from app.graphs.copilot.tools import TOOL_DEFINITIONS, CopilotDeps, execute_tool
 from app.services.copilot_turn import CopilotTurnDeps, CopilotTurnError, run_copilot_turn
 
 router = APIRouter()
@@ -72,13 +71,13 @@ async def post_message(body: CopilotMessageRequest, request: Request) -> Copilot
     return CopilotMessageResponse(conversation_id=body.conversation_id, reply=reply)
 
 
-# ── Tools de ACM para otro sistema ────────────────────────────────────────────
+# ── Tools del copiloto para otro sistema ──────────────────────────────────────
 # El copiloto del CRM (WhatsApp del equipo) tiene su propio agente y suma
 # funciones de otros sistemas como herramientas que hacen fetch. Le exponemos
-# SÓLO las de ACM: las definiciones (para que no las duplique) y su ejecución.
+# las búsquedas y el ACM: las definiciones (para que no las duplique) y su ejecución.
 
 _bearer = HTTPBearer(auto_error=False)
-_ACM_TOOLS = {t['name'] for t in ACM_TOOL_DEFINITIONS}
+_TOOLS = {t['name'] for t in TOOL_DEFINITIONS}
 
 
 def _servicio(creds: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> None:
@@ -94,7 +93,7 @@ def _servicio(creds: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> 
 async def listar_tools() -> dict[str, Any]:
     return {'tools': [
         {'name': t['name'], 'description': t['description'], 'input_schema': t['input_schema']}
-        for t in ACM_TOOL_DEFINITIONS
+        for t in TOOL_DEFINITIONS
     ]}
 
 
@@ -104,12 +103,12 @@ async def ejecutar_tool(
 ) -> dict[str, Any]:
     """Un error de la tool vuelve con 200 y `error: true`: el agente del CRM se lo
     cuenta al usuario igual que si fuera una herramienta propia."""
-    if nombre not in _ACM_TOOLS:
+    if nombre not in _TOOLS:
         raise HTTPException(status_code=404, detail=f'No existe la herramienta {nombre}')
-    deps = CopilotDeps(supabase=request.app.state.supabase, launch_search=_sin_busquedas)
+    state = request.app.state
+    deps = CopilotDeps(
+        supabase=state.supabase,
+        launch_search=partial(launch_search_headless, state.supabase, state.checkpointer),
+    )
     r = await execute_tool(nombre, body, deps)
     return {'resultado': r.content, 'error': r.is_error}
-
-
-async def _sin_busquedas(_consulta: str) -> str:
-    raise RuntimeError('Las tools de ACM no lanzan búsquedas.')
