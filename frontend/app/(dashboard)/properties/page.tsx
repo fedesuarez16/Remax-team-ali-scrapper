@@ -50,6 +50,8 @@ function PropertiesPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [filter, setFilter] = useState<Filter>(EMPTY_FILTER)
+  // Radio o zona del job ("zona 48 y 1" → círculo de 600 m): manda sobre la lista.
+  const [polygon, setPolygon] = useState<[number, number][] | null>(null)
   const [selected, setSelected] = useState<Set<string>>(new Set())
 
   // Propiedad resaltada en lista + mapa. NO es lo mismo que `selected` (la
@@ -84,10 +86,14 @@ function PropertiesPage() {
   // para la selección: reindexar cada grupo desde cero haría que tildar una de
   // arriba tildara otra de abajo.
   const conIndice = shown.map((p, i) => ({ p, i }))
-  const coinciden = conIndice.filter(({ p }) => p.matches_criteria !== false)
-  const fuera = conIndice.filter(({ p }) => p.matches_criteria === false)
+  // Con radio, lo que quedó afuera (o no se pudo ubicar) también baja al
+  // desplegable: el usuario pidió "cerca de 48 y 1", no todo el casco.
+  const enCriterio = (p: Property) => p.matches_criteria !== false && (!polygon || p.in_polygon === true)
+  const coinciden = conIndice.filter(({ p }) => enCriterio(p))
+  const fuera = conIndice.filter(({ p }) => !enCriterio(p))
 
-  const ubicadas = shown.filter(estaUbicada)
+  // Con radio, el mapa se queda con las de adentro: si no, encuadra hasta Mar del Plata.
+  const ubicadas = (polygon ? coinciden.map(({ p }) => p) : shown).filter(estaUbicada)
   const esDesktop = useEsDesktop()
   const showMap = esDesktop && !error && ubicadas.length > 0
 
@@ -226,6 +232,7 @@ function PropertiesPage() {
       const data = await res.json()
       if (data.error) throw new Error(data.error)
       setProperties(sortVentaFirst<Property>(data.properties ?? []))
+      setPolygon(jobId && Array.isArray(data.polygon) && data.polygon.length >= 3 ? data.polygon : null)
       setTotal(data.total ?? 0)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Error desconocido')
@@ -267,7 +274,7 @@ function PropertiesPage() {
               <p className="text-xs text-muted-foreground">
                 {loading
                   ? 'Cargando...'
-                  : `${jobId ? shown.length : total} propiedades${
+                  : `${polygon ? coinciden.length : jobId ? shown.length : total} propiedades${polygon ? ' en el radio' : ''}${
                       enviadasCount > 0 ? ` · ${enviadasCount} enviada${enviadasCount === 1 ? '' : 's'}` : ''
                     }`}
               </p>
@@ -303,7 +310,7 @@ function PropertiesPage() {
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
       {showMap && (
         <div className="relative isolate order-2 w-[45%] shrink-0 border-l border-border">
-          <ResultsMap propiedades={ubicadas} activeId={activeId} onSelect={selectFromMap} />
+          <ResultsMap propiedades={ubicadas} activeId={activeId} onSelect={selectFromMap} polygon={polygon} />
         </div>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 lg:order-1">
@@ -355,7 +362,7 @@ function PropertiesPage() {
                 <summary className="cursor-pointer select-none px-4 py-3 text-sm font-medium text-foreground marker:text-muted-foreground">
                   Otras {fuera.length} {fuera.length === 1 ? 'propiedad encontrada' : 'propiedades encontradas'} fuera de tus criterios
                   <span className="ml-2 font-normal text-muted-foreground">
-                    (otra zona o precio fuera de rango)
+                    ({polygon ? 'fuera del radio, sin ubicación o fuera de rango' : 'otra zona o precio fuera de rango'})
                   </span>
                 </summary>
                 <div className={cn('grid grid-cols-1 gap-4 border-t border-border p-4 sm:grid-cols-2', showMap ? '2xl:grid-cols-3' : 'lg:grid-cols-3 xl:grid-cols-4')}>

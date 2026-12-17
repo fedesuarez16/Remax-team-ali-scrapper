@@ -20,6 +20,8 @@ export type Property = {
   confianza_extraccion: number
   match_score?: number | null; match_reasons?: string[]
   matches_criteria?: boolean
+  /** Sólo en resultados de un job con radio/zona: true dentro, false fuera, null sin ubicar. */
+  in_polygon?: boolean | null
   lat?: number | null; lng?: number | null
   /** Instante en que se preparó/envió al cliente. null = todavía no enviada. */
   enviada_at?: string | null

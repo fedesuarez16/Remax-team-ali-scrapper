@@ -2,7 +2,7 @@
 import 'leaflet/dist/leaflet.css'
 import { useEffect, useRef } from 'react'
 import type { CircleMarker as LeafletCircleMarker } from 'leaflet'
-import { CircleMarker, MapContainer, Popup, ZoomControl, useMap } from 'react-leaflet'
+import { CircleMarker, MapContainer, Polygon, Popup, ZoomControl, useMap } from 'react-leaflet'
 import { BaseTiles } from '@/components/map/BaseTiles'
 import { PropertyPhoto } from '@/components/property/PropertyPhoto'
 import type { Ubicada } from '@/lib/geo'
@@ -93,10 +93,13 @@ export default function ResultsMap({
   propiedades,
   activeId,
   onSelect,
+  polygon = null,
 }: {
   propiedades: Ubicada[]
   activeId: string | null
   onSelect: (id: string) => void
+  /** Radio o zona de la búsqueda, `[lat, lng]`. */
+  polygon?: [number, number][] | null
 }) {
   const markers = useRef(new Map<string, LeafletCircleMarker>())
   const active = propiedades.find((p) => p.id === activeId) ?? null
@@ -115,6 +118,13 @@ export default function ResultsMap({
       <BaseTiles />
       <ZoomControl position="bottomright" />
       <FitToResults propiedades={propiedades} />
+      {polygon && (
+        <Polygon
+          positions={polygon}
+          interactive={false}
+          pathOptions={{ color: '#2563eb', weight: 2, fillOpacity: 0.06, dashArray: '6 6' }}
+        />
+      )}
       <FocusActive target={active} markers={markers} />
       {ordered.map((p) => {
         const isActive = p.id === activeId
