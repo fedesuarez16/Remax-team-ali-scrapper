@@ -81,7 +81,7 @@ export function EnviarFichasBar({ seleccionadas, ids, onClear, onDeleted, onEnvi
       {/* Paso previo: elegir el perfil. Sólo aparece al pedir el envío, para no
           cargar la barra mientras el usuario todavía está eligiendo tarjetas. */}
       {eligiendoAgente && (
-        <div className="space-y-2 border-t border-border bg-card px-6 py-3">
+        <div className="space-y-2 border-t border-border bg-card px-4 py-3 sm:px-6">
           <AgenteSelector
             selected={agenteEmail}
             onSelect={setAgenteEmail}
@@ -133,7 +133,7 @@ export function EnviarFichasBar({ seleccionadas, ids, onClear, onDeleted, onEnvi
         <button
           onClick={() => (eligiendoAgente ? enviar() : setEligiendoAgente(true))}
           disabled={preparing}
-          className="flex items-center gap-2 rounded-lg bg-foreground px-4 py-2 text-sm font-medium text-background transition hover:bg-foreground/85 disabled:opacity-60"
+          className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-foreground px-4 py-2 text-sm font-medium text-background transition hover:bg-foreground/85 disabled:opacity-60 sm:flex-none"
         >
           {preparing ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />}
           {preparing

@@ -41,7 +41,7 @@ export function SelectionBar({ count, ids, onClear, onDeleted, children }: Props
   }
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-card px-6 py-3">
+    <div className="flex flex-col gap-2 border-t border-border bg-card px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:px-6">
       <div className="flex flex-col">
         <span className="text-sm text-foreground">
           {count} {count === 1 ? 'propiedad seleccionada' : 'propiedades seleccionadas'}
@@ -49,7 +49,7 @@ export function SelectionBar({ count, ids, onClear, onDeleted, children }: Props
         {error && <span className="text-xs text-destructive">No se pudo eliminar: {error}</span>}
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
         <button
           onClick={() => {
             setConfirming(false)
@@ -62,7 +62,7 @@ export function SelectionBar({ count, ids, onClear, onDeleted, children }: Props
         </button>
 
         {confirming ? (
-          <div className="flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-2 py-1">
+          <div className="flex w-full flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-2 py-1 sm:w-auto">
             <span className="text-xs text-foreground">
               ¿Eliminar {ids.length} {ids.length === 1 ? 'propiedad' : 'propiedades'}?
             </span>
