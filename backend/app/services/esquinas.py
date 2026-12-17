@@ -75,6 +75,20 @@ _TOK = (r'(?:(calle|c|avenida|avda|av|diagonal|diag|boulevard|blvd|bv)\.?\s*)?'
         r'(\d{1,3}(?:\s*bis)?)')
 _ENTRE = re.compile(rf'^\s*{_TOK}\s+(?:e\s*/|entre|e)\s*{_TOK}\s+(?:y|e)\s+{_TOK}\s*$', re.I)
 _CRUCE = re.compile(rf'^\s*{_TOK}\s*(?:\by\b|\besq(?:uina)?\b\.?|&|/)\s*{_TOK}\s*$', re.I)
+# "Diag 80 46 y 47": un "entre" sin la barra, como lo escriben los portales.
+_ENTRE_SIN_BARRA = re.compile(rf'^\s*{_TOK}\s+{_TOK}\s+(?:y|e)\s+{_TOK}\s*$', re.I)
+
+# Lo que los portales pegan al cruce y no es parte de él.
+_COLA_UNIDAD = re.compile(r'\b(?:piso|depto|dpto|dto|uf|pb)\b.*$', re.I)
+_ALTURA_MARCADA = re.compile(r'\b(?:n[°º]?|nro|numero|al)\.?\s*\d{1,5}(?:\s*1/2)?', re.I)
+_ALTURA_FINAL = re.compile(r'\s+\d{3,5}(?:\s*1/2)?\s*\.?\s*$')
+
+
+def _sin_altura(calle: str) -> str:
+    """"48 E/ 3 y 4 400" → "48 E/ 3 y 4"; "55 N° 316 E/ 1 Y 2" → "55 E/ 1 Y 2"."""
+    calle = _COLA_UNIDAD.sub('', calle)
+    calle = _ALTURA_MARCADA.sub(' ', calle)
+    return _ALTURA_FINAL.sub('', calle)
 
 
 @dataclass(frozen=True)
@@ -93,8 +107,14 @@ def _numero(n: str) -> str:
 
 
 def parsear_esquina(direccion: str) -> Esquina | None:
-    calle = (direccion or '').split(',')[0]
-    m = _ENTRE.match(calle) or _CRUCE.match(calle)
+    crudo = (direccion or '').split(',')[0]
+    # Primero tal cual: en "15 e/ 476 y 477" el último número es una calle, no
+    # una altura, y limpiar antes la borraría.
+    m = None
+    for calle in (crudo, _sin_altura(crudo)):
+        m = _ENTRE.match(calle) or _CRUCE.match(calle) or _ENTRE_SIN_BARRA.match(calle)
+        if m:
+            break
     if not m:
         return None
     g = m.groups()

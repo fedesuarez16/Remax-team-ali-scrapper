@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 
+from app.services.esquinas import ubicar_esquina
 from app.services.listing_location import listing_coordinates, valid_coordinates
 
 logger = logging.getLogger(__name__)
@@ -586,4 +587,61 @@ async def resolve_property_coordinates(
             cache[url] = point
     if point and (viewbox != LP_VIEWBOX or _inside_viewbox(point, viewbox)):
         return point
+    if viewbox == LP_VIEWBOX:
+        esquina = _esquina_de(row, address)
+        if esquina is not None:
+            return esquina
     return await geocode(address, client=client, viewbox=viewbox) if address else None
+
+
+_PAGINA_CRUCES = 1000
+
+
+async def ubicar_cruces_sin_coordenadas(sb: Any, *, dry_run: bool = False) -> dict[str, int]:
+    """Ubica con la tabla de esquinas las `properties` de La Plata sin coordenadas.
+
+    Las que ya pasaron por Nominatim y fallaron tienen `geocoded_at` y el backfill
+    común no las vuelve a mirar; forzarlo las mandaría de nuevo a Nominatim a un
+    pedido por segundo. Esto no usa red: sólo la tabla local de cruces.
+    """
+    revisadas = ubicadas = 0
+    ultimo: str | None = None
+    while True:
+        # Cursor por id y no offset: las que se ubican salen de `lat IS NULL` y
+        # correrían las páginas.
+        q = sb.table('properties').select('id,direccion,titulo').is_('lat', 'null')
+        if ultimo is not None:
+            q = q.gt('id', ultimo)
+        res = await q.order('id').limit(_PAGINA_CRUCES).execute()
+        filas = res.data or []
+        for row in filas:
+            revisadas += 1
+            if _viewbox_for_properties(row) != LP_VIEWBOX:
+                continue
+            punto = _esquina_de(row, _address_properties(row))
+            if punto is None:
+                continue
+            ubicadas += 1
+            if not dry_run:
+                await sb.table('properties').update({
+                    'lat': punto[0], 'lng': punto[1],
+                    'geocoded_at': datetime.now(timezone.utc).isoformat(),
+                }).eq('id', row['id']).is_('lat', 'null').execute()
+        if len(filas) < _PAGINA_CRUCES:
+            break
+        ultimo = str(filas[-1]['id'])
+    return {'revisadas': revisadas, 'ubicadas': ubicadas}
+
+
+def _esquina_de(row: dict[str, Any], address: str | None) -> tuple[float, float] | None:
+    """Un cruce de La Plata ("48 E/ 3 y 4 400"), de la tabla local de esquinas.
+
+    Lee la dirección CRUDA: `_clean_street` vuelve "49 Entre 12 y 13 800" en
+    "Calle 49 800", y Nominatim ubicaba esa altura a más de un kilómetro de la
+    cuadra. La localidad que `_address_properties` rescató del título viaja
+    también: "476 e/ 15 y 16" es City Bell, no el casco.
+    """
+    crudo = str(row.get('direccion') or '').strip() or (address or '')
+    if ',' not in crudo and address and ',' in address:
+        crudo = f'{crudo}, {address.split(",", 1)[1].strip()}'
+    return ubicar_esquina(crudo)

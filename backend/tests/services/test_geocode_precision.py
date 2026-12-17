@@ -207,3 +207,51 @@ async def test_recheck_does_not_overwrite_cached_point_on_transient_failure(monk
     state = await service.run_backfill(sb, job_id='job', recheck=True)
     assert state['aborted']
     assert sb.updates == []
+
+
+# ── Cruces de La Plata: la tabla de esquinas antes que Nominatim ──────────────
+# `_clean_street` vuelve "49 Entre 12 y 13 800" en "Calle 49 800" y Nominatim lo
+# ubicaba a 1,3 km de la cuadra real. El cruce, leído de la dirección cruda,
+# sale de la tabla local (sin red).
+
+async def test_la_plata_corner_comes_from_the_corner_table(monkeypatch):
+    monkeypatch.setattr(service, 'listing_coordinates', AsyncMock(return_value=None))
+    nominatim = AsyncMock(return_value=(-34.90, -57.94))
+    monkeypatch.setattr(service, 'geocode', nominatim)
+    row = {'direccion': '49 Entre 12 y 13 800, La Plata', 'url_origen': ''}
+    punto = await service.resolve_property_coordinates(
+        row, address=service._address_properties(row), client=AsyncMock(),
+        viewbox=service.LP_VIEWBOX,
+    )
+    assert punto == pytest.approx((-34.9194, -57.9561), abs=0.001)
+    nominatim.assert_not_called()
+
+
+async def test_native_coordinates_still_win_over_the_corner_table(monkeypatch):
+    monkeypatch.setattr(service, 'listing_coordinates', AsyncMock(return_value=(-34.91, -57.95)))
+    row = {'direccion': '48 E/ 3 y 4 400, La Plata', 'url_origen': 'https://x/1'}
+    assert await service.resolve_property_coordinates(
+        row, address='Calle 48 400, La Plata', client=AsyncMock(), viewbox=service.LP_VIEWBOX,
+    ) == (-34.91, -57.95)
+
+
+async def test_corner_table_is_not_used_outside_la_plata(monkeypatch):
+    monkeypatch.setattr(service, 'listing_coordinates', AsyncMock(return_value=None))
+    nominatim = AsyncMock(return_value=None)
+    monkeypatch.setattr(service, 'geocode', nominatim)
+    row = {'direccion': '5 y 45, Quilmes', 'url_origen': ''}
+    assert await service.resolve_property_coordinates(
+        row, address='Calle 5 y 45, Quilmes', client=AsyncMock(), viewbox=service.BA_VIEWBOX,
+    ) is None
+    nominatim.assert_awaited_once()
+
+
+async def test_locality_taken_from_the_title_reaches_the_corner_table(monkeypatch):
+    monkeypatch.setattr(service, 'listing_coordinates', AsyncMock(return_value=None))
+    monkeypatch.setattr(service, 'geocode', AsyncMock(return_value=None))
+    row = {'direccion': '14 e/ 473 y 474', 'titulo': 'Casa en City Bell', 'url_origen': ''}
+    punto = await service.resolve_property_coordinates(
+        row, address=service._address_properties(row), client=AsyncMock(),
+        viewbox=service._viewbox_for_properties(row),
+    )
+    assert punto is not None and punto[1] < -58.03   # City Bell, no el casco
