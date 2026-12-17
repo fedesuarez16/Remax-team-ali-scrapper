@@ -1,7 +1,7 @@
 'use client'
 import { useState } from 'react'
 import {
-  Bath, ChevronLeft, ChevronRight, Eye, Home, ImageIcon, LayoutGrid, Loader2,
+  Bath, ChevronLeft, ChevronRight, Eye, EyeOff, Home, ImageIcon, LayoutGrid, Loader2,
   Maximize2, Ruler, ThumbsDown, ThumbsUp, Trash2,
 } from 'lucide-react'
 import type { Property } from '@/hooks/useSSEStream'
@@ -244,12 +244,19 @@ export function PropiedadCard({
           <p className="text-lg font-semibold tracking-tight">{fmtPrice(p)}</p>
           {modo === 'agente' && (
             <div className="flex items-center gap-1.5">
-              {item.vista_at && (
+              {item.vista_at ? (
                 <span
                   title={`La miró ${new Date(item.vista_at).toLocaleString('es-AR')}`}
                   className="flex items-center gap-0.5 rounded-full bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-600 dark:text-sky-400"
                 >
                   <Eye className="size-3" />Vista
+                </span>
+              ) : (
+                <span
+                  title="El cliente todavía no abrió esta propiedad"
+                  className="flex items-center gap-0.5 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+                >
+                  <EyeOff className="size-3" />No vista
                 </span>
               )}
               <EstadoCliente c={item.calificacion} />

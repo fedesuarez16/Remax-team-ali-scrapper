@@ -1,7 +1,7 @@
 'use client'
 import { useMemo, useState, type ReactNode } from 'react'
 import dynamic from 'next/dynamic'
-import { ArrowUpDown, Building2, Check, Eye, Inbox, Pencil, ThumbsDown, ThumbsUp } from 'lucide-react'
+import { ArrowUpDown, Building2, Check, Eye, EyeOff, Inbox, Pencil, ThumbsDown, ThumbsUp } from 'lucide-react'
 import { agenteByEmail } from '@/lib/ficha'
 import { TIPOS_PROPIEDAD } from '@/lib/propertyFilters'
 import { estaUbicada } from '@/lib/geo'
@@ -18,6 +18,8 @@ const ColeccionMap = dynamic(() => import('./ColeccionMap'), {
 
 export type Modo = 'agente' | 'cliente'
 type Solapa = 'todas' | 'pendientes' | 'interesa' | 'no_interesa'
+/** Filtro del agente: qué propiedades abrió el cliente (`vista_at`). */
+type FiltroVista = 'todas' | 'vistas' | 'no_vistas'
 
 /** Clave de tipo de una propiedad; sin tipo cae en "otro". */
 const tipoDe = (tipo: string | null | undefined): string => (tipo ?? '').trim().toLowerCase() || 'otro'
@@ -127,6 +129,7 @@ export function ColeccionView({
     if (pid) h.onAbrir?.(pid)
   }
   const [tipos, setTipos] = useState<string[]>([])
+  const [filtroVista, setFiltroVista] = useState<FiltroVista>('todas')
 
   const numero = useMemo(() => new Map(items.map((it, i) => [it.property_id, i + 1])), [items])
 
@@ -144,7 +147,7 @@ export function ColeccionView({
       .map(([value, n]) => ({ value, n }))
   }, [items])
   // Un tipo que ya no está (p. ej. el agente quitó su única propiedad) no filtra.
-  const { tiposActivos, filtrados } = useMemo(() => {
+  const { tiposActivos, filtrados: porTipo } = useMemo(() => {
     const activos = tipos.filter((t) => tiposDisponibles.some((d) => d.value === t))
     return {
       tiposActivos: activos,
@@ -155,6 +158,15 @@ export function ColeccionView({
   }, [items, tipos, tiposDisponibles])
   const toggleTipo = (t: string) =>
     setTipos((prev) => (prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t]))
+
+  // El filtro de vistas es sólo del agente: el cliente nunca lo ve ni lo aplica.
+  const vistasPorTipo = porTipo.filter((i) => i.vista_at).length
+  const filtrados = useMemo(
+    () => modo !== 'agente' || filtroVista === 'todas'
+      ? porTipo
+      : porTipo.filter((i) => (filtroVista === 'vistas') === Boolean(i.vista_at)),
+    [porTipo, filtroVista, modo],
+  )
 
   const ubicadas = useMemo(() => filtrados.map((i) => i.property).filter(estaUbicada), [filtrados])
 
@@ -296,6 +308,31 @@ export function ColeccionView({
                   className={`rounded-full border px-3 py-1 text-xs font-medium transition ${on ? 'border-foreground bg-foreground text-background' : 'border-border text-muted-foreground hover:text-foreground'}`}
                 >
                   {tipoLabel(t.value)} · {t.n}
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        {modo === 'agente' && items.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Filtrar por vistas del cliente">
+            <span className="mr-1 text-xs text-muted-foreground">Cliente:</span>
+            {([
+              { id: 'todas', label: 'Todas', n: porTipo.length, icon: null },
+              { id: 'vistas', label: 'Vistas', n: vistasPorTipo, icon: Eye },
+              { id: 'no_vistas', label: 'No vistas', n: porTipo.length - vistasPorTipo, icon: EyeOff },
+            ] as const).map((f) => {
+              const on = filtroVista === f.id
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setFiltroVista(f.id)}
+                  aria-pressed={on}
+                  className={`flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium transition ${on ? 'border-foreground bg-foreground text-background' : 'border-border text-muted-foreground hover:text-foreground'}`}
+                >
+                  {f.icon && <f.icon className="size-3" />}
+                  {f.label} · {f.n}
                 </button>
               )
             })}
