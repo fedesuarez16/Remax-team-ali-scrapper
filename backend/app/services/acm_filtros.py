@@ -12,8 +12,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
+from app.services.acm_score import PARECIDAS
+
 Estado = Literal['todas', 'activas', 'bajas']
 Antiguedad = Literal['estrenar', 'hasta10', '10a30', 'mas30']
+# similares: el mismo tipo o uno equivalente (casa/PH, local/oficina); un lote, sólo lotes.
+TipoFiltro = Literal['similares', 'mismo', 'todos']
 
 COMODIDADES: dict[str, tuple[str, ...]] = {
     'jardin': ('jardin', 'parque'),
@@ -43,6 +47,7 @@ class Filtros:
     antiguedad: Antiguedad | None = None
     comodidades: tuple[str, ...] = ()
     publicada: int | None = None
+    tipo: TipoFiltro = 'similares'
 
 
 def _plano(texto: Any) -> str:
@@ -89,6 +94,9 @@ def desde_query(q: Mapping[str, str]) -> Filtros:
     ant = q.get('ant') or None
     if ant not in (None, 'estrenar', 'hasta10', '10a30', 'mas30'):
         raise ValueError('ant: valor inválido')
+    tipo = q.get('tipo') or 'similares'
+    if tipo not in ('similares', 'mismo', 'todos'):
+        raise ValueError('tipo: similares, mismo o todos')
     com = tuple(c for c in (q.get('com') or '').split(',') if c)
     if any(c not in COMODIDADES for c in com):
         raise ValueError('com: comodidad desconocida')
@@ -98,7 +106,7 @@ def desde_query(q: Mapping[str, str]) -> Filtros:
         banos=_opcion(q, 'banos', (1, 2, 3)),
         cub=_opcion(q, 'cub', _PARECIDO), tot=_opcion(q, 'tot', _PARECIDO),
         antiguedad=ant, comodidades=com,  # type: ignore[arg-type]
-        publicada=_opcion(q, 'pub', _PUBLICADA),
+        publicada=_opcion(q, 'pub', _PUBLICADA), tipo=tipo,  # type: ignore[arg-type]
     )
 
 
@@ -142,7 +150,17 @@ def _timestamp(c: dict[str, Any]) -> float | None:
     return fecha.timestamp() if fecha else None
 
 
+def _tipo_ok(c: dict[str, Any], sujeto: dict[str, Any], f: Filtros) -> bool:
+    """Un elegido siempre pasa: el agente lo eligió a mano, no lo pierde por el filtro."""
+    s_tipo, c_tipo = sujeto.get('tipo_propiedad'), c.get('tipo_propiedad')
+    if f.tipo == 'todos' or not s_tipo or c.get('elegida') or s_tipo == c_tipo:
+        return True
+    return f.tipo == 'similares' and frozenset({s_tipo, c_tipo}) in PARECIDAS
+
+
 def _pasa(c: dict[str, Any], sujeto: dict[str, Any], f: Filtros, ahora: datetime) -> bool:
+    if not _tipo_ok(c, sujeto, f):
+        return False
     precio = _num(c.get('precio'))
     if f.bajaron:
         anterior = _num(c.get('precio_anterior'))

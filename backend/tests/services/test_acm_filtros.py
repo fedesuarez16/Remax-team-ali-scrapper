@@ -153,3 +153,48 @@ def test_most_similar_ignores_distance() -> None:
 def test_unknown_order_raises() -> None:
     with pytest.raises(ValueError):
         ordenar([], 'azar')
+
+
+# --- Tipo de propiedad: un ACM de un lote no se compara con casas ---
+
+def _tipos(sujeto_tipo: str, filtro: str | None = None) -> list[str]:
+    lista = [_c('casa', tipo_propiedad='casa'), _c('ph', tipo_propiedad='ph'),
+             _c('depto', tipo_propiedad='departamento'), _c('lote', tipo_propiedad='terreno'),
+             _c('local', tipo_propiedad='local'), _c('ofi', tipo_propiedad='oficina')]
+    f = Filtros() if filtro is None else Filtros(tipo=filtro)  # type: ignore[arg-type]
+    return _ids(aplicar(lista, {**SUJETO, 'tipo_propiedad': sujeto_tipo}, f, ahora=AHORA))
+
+
+def test_lot_appraisal_only_shows_lots_by_default() -> None:
+    assert _tipos('terreno') == ['lote']
+
+
+def test_default_type_filter_accepts_similar_types() -> None:
+    assert _tipos('casa') == ['casa', 'ph']
+    assert _tipos('local') == ['local', 'ofi']
+
+
+def test_same_type_filter_is_strict() -> None:
+    assert _tipos('casa', 'mismo') == ['casa']
+
+
+def test_all_types_filter_shows_everything() -> None:
+    assert _tipos('terreno', 'todos') == ['casa', 'ph', 'depto', 'lote', 'local', 'ofi']
+
+
+def test_chosen_comparable_survives_type_filter() -> None:
+    lista = [_c('casa', tipo_propiedad='casa', elegida=True), _c('lote', tipo_propiedad='terreno')]
+    sujeto = {**SUJETO, 'tipo_propiedad': 'terreno'}
+    assert _ids(aplicar(lista, sujeto, Filtros(), ahora=AHORA)) == ['casa', 'lote']
+
+
+def test_type_filter_is_skipped_when_subject_has_no_type() -> None:
+    lista = [_c('casa', tipo_propiedad='casa'), _c('lote', tipo_propiedad='terreno')]
+    assert _ids(aplicar(lista, SUJETO, Filtros(), ahora=AHORA)) == ['casa', 'lote']
+
+
+def test_type_query_is_parsed_and_validated() -> None:
+    assert desde_query({'tipo': 'todos'}) == Filtros(tipo='todos')
+    assert desde_query({'tipo': 'mismo'}) == Filtros(tipo='mismo')
+    with pytest.raises(ValueError):
+        desde_query({'tipo': 'cualquiera'})

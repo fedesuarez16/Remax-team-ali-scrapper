@@ -6,7 +6,7 @@ import { ArrowUpDown, Check, ChevronRight, SlidersHorizontal, Sparkles } from 'l
 export type SetParams = (cambios: Record<string, string | null>) => void
 
 /** Parámetros de la URL que son filtros (y viajan al backend). */
-export const CLAVES_FILTRO = ['bajo', 'estado', 'pmin', 'pmax', 'moneda', 'banos', 'cub', 'tot', 'ant', 'com', 'pub'] as const
+export const CLAVES_FILTRO = ['bajo', 'estado', 'pmin', 'pmax', 'moneda', 'banos', 'cub', 'tot', 'ant', 'com', 'pub', 'tipo'] as const
 
 const COMODIDADES: [string, string][] = [
   ['jardin', 'Jardín'], ['piscina', 'Pileta'], ['cochera', 'Cochera'], ['parrilla', 'Parrilla'],
@@ -140,6 +140,13 @@ export function FiltrosMenu({ params, set }: { params: URLSearchParams; set: Set
               </button>
             )}
           </div>
+          <Grupo titulo="Tipo de propiedad">
+            <Segmentos
+              valor={p('tipo')}
+              opciones={[['', 'Mismo o similar'], ['mismo', 'Solo el mismo'], ['todos', 'Todos']]}
+              onCambio={(v) => set({ tipo: v || null })}
+            />
+          </Grupo>
           <Grupo titulo="Estado">
             <Segmentos
               valor={p('estado')}
