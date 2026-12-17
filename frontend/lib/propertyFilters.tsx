@@ -10,7 +10,7 @@
 // strings: several picks are joined with commas ("casa,ph"), which is exactly
 // what the backend accepts as a query param. '' still means "todas".
 import { useEffect, useRef, useState } from 'react'
-import { Check, ChevronDown } from 'lucide-react'
+import { Check, ChevronDown, SlidersHorizontal } from 'lucide-react'
 
 export type Filter = {
   fuente: string
@@ -396,15 +396,44 @@ export function FilterBar({
   onChange: (next: Filter) => void
 }) {
   const set = (key: keyof Filter) => (v: string) => onChange({ ...filter, [key]: v })
+  // En mobile los filtros se comen media pantalla: van en un desplegable
+  // cerrado por defecto. La búsqueda por texto queda siempre a mano.
+  const [abierto, setAbierto] = useState(false)
+  const activos = (Object.keys(EMPTY_FILTER) as (keyof Filter)[])
+    .filter((k) => k !== 'q' && filter[k] !== EMPTY_FILTER[k]).length
   return (
     <div className="space-y-2">
+      <div className="flex items-center gap-2 lg:hidden">
+        <input
+          type="search"
+          value={filter.q}
+          onChange={(e) => set('q')(e.target.value)}
+          placeholder="Buscar por ubicación o título..."
+          className="min-w-0 flex-1 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-foreground/20"
+        />
+        <button
+          onClick={() => setAbierto((v) => !v)}
+          aria-expanded={abierto}
+          className="flex shrink-0 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-foreground transition hover:bg-muted"
+        >
+          <SlidersHorizontal className="size-3.5" />
+          Filtros
+          {activos > 0 && (
+            <span className="rounded-full bg-foreground px-1.5 text-[10px] font-semibold text-background">
+              {activos}
+            </span>
+          )}
+          <ChevronDown className={`size-3.5 transition ${abierto ? 'rotate-180' : ''}`} />
+        </button>
+      </div>
+      <div className={`${abierto ? 'block' : 'hidden'} space-y-2 lg:block`}>
       <div className="flex flex-wrap items-center gap-3">
         <input
           type="search"
           value={filter.q}
           onChange={(e) => set('q')(e.target.value)}
           placeholder="Buscar por ubicación o título..."
-          className="w-56 rounded-lg border border-border bg-card px-2.5 py-1 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-foreground/20"
+          className="hidden w-56 rounded-lg border border-border bg-card px-2.5 py-1 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-foreground/20 lg:block"
         />
         <MultiSelect label="Zona" value={filter.zona} options={ZONAS} onChange={set('zona')} />
         <MultiSelect label="Fuente" value={filter.fuente} options={FUENTES} onChange={set('fuente')} />
@@ -439,6 +468,7 @@ export function FilterBar({
             Limpiar filtros
           </button>
         )}
+      </div>
       </div>
     </div>
   )
