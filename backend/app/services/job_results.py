@@ -8,9 +8,27 @@ un lado el otro vuelve a mostrar 30 de 757.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any
 
 log = logging.getLogger(__name__)
+
+# PostgREST corta en 1000 filas por pedido: sin paginar, un job de 3839
+# resultados mostraba 1181 y lo que quedaba afuera era al azar.
+_PAGINA = 1000
+
+
+async def _todas(build: Callable[[], Any], orden: str) -> list[dict[str, Any]]:
+    """Todas las filas de una consulta, de a `_PAGINA`, con orden estable."""
+    filas: list[dict[str, Any]] = []
+    desde = 0
+    while True:
+        res = await build().order(orden).range(desde, desde + _PAGINA - 1).execute()
+        pagina = res.data or []
+        filas.extend(pagina)
+        if len(pagina) < _PAGINA:
+            return filas
+        desde += _PAGINA
 
 
 async def load_job_properties(sb: Any, job_id: str) -> list[dict[str, Any]]:
@@ -22,16 +40,16 @@ async def load_job_properties(sb: Any, job_id: str) -> list[dict[str, Any]]:
     by_id: dict[str, dict[str, Any]] = {}
     try:
         try:
-            join_res = await sb.table('search_property_results').select(
+            links = await _todas(lambda: sb.table('search_property_results').select(
                 'property_id,matches_criteria,properties(*)'
-            ).eq('job_id', job_id).execute()
+            ).eq('job_id', job_id), 'property_id')
         except Exception:
             # matches_criteria column missing (migration not applied) — links
             # still exist, fetch them without the flag.
-            join_res = await sb.table('search_property_results').select(
+            links = await _todas(lambda: sb.table('search_property_results').select(
                 'property_id,properties(*)'
-            ).eq('job_id', job_id).execute()
-        for row in (join_res.data or []):
+            ).eq('job_id', job_id), 'property_id')
+        for row in links:
             prop = row.get('properties')
             if prop:
                 prop['matches_criteria'] = row.get('matches_criteria') is not False
@@ -51,8 +69,9 @@ async def load_job_properties(sb: Any, job_id: str) -> list[dict[str, Any]]:
     # not. Rows recovered here have no link and therefore no criteria verdict —
     # they count as matching, same as legacy links without the flag.
     try:
-        owned = await sb.table('properties').select('*').eq('scraping_job_id', job_id).execute()
-        for prop in (owned.data or []):
+        owned = await _todas(
+            lambda: sb.table('properties').select('*').eq('scraping_job_id', job_id), 'id')
+        for prop in owned:
             by_id.setdefault(str(prop.get('id')), {**prop, 'matches_criteria': True})
     except Exception as exc:
         log.warning('scraping_job_id lookup failed (%s) — serving linked rows only', exc)

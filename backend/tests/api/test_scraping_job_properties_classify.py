@@ -5,6 +5,7 @@ classifies rows, so every count/tag assertion MUST fail until T-7.6 lands.
 Mirrors the `_FakeSupabase`/`_FakeQuery`/`_FakeTable` fixtures used by
 `test_scraping_job_properties.py`.
 """
+from typing import Any
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
@@ -24,6 +25,12 @@ class _FakeQuery:
 
     def eq(self, key: str, value) -> '_FakeQuery':
         self._filters[key] = value
+        return self
+
+    def order(self, *_a: Any, **_kw: Any) -> '_FakeQuery':
+        return self
+
+    def range(self, *_a: Any) -> '_FakeQuery':  # la paginación de job_results
         return self
 
     async def execute(self) -> _Res:

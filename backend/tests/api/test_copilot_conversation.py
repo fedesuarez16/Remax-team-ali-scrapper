@@ -58,6 +58,12 @@ class _Query:
     def _matches(self, row: dict[str, Any]) -> bool:
         return all(row.get(c) == v for c, v in self._eq)
 
+    def order(self, *_a: Any, **_kw: Any) -> '_Query':
+        return self
+
+    def range(self, *_a: Any) -> '_Query':  # la paginación de job_results
+        return self
+
     async def execute(self) -> _Res:
         rows = self._store.setdefault(self._name, [])
         kind, payload = self._op

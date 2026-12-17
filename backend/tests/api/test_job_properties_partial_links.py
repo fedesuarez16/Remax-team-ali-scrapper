@@ -7,6 +7,7 @@ case of one that failed halfway.
 
 Observed live (job bb382a74): 1130 properties counted, 757 written with the
 job's `scraping_job_id`, but only 30 links persisted — 25 of them agencies
+from typing import Any
 from the inmobiliarias phase. The endpoint returned 30. A sibling job whose
 links failed COMPLETELY (7b71731d) correctly returned all 292, so the job
 that half-succeeded was punished harder than the one that failed outright.
@@ -16,6 +17,7 @@ either/or: a link carries the `matches_criteria` verdict, and a row the job
 wrote carries proof the job scraped it. Losing the link must never lose the
 property.
 """
+from typing import Any
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
@@ -35,6 +37,12 @@ class _FakeQuery:
 
     def eq(self, key: str, value) -> '_FakeQuery':
         self._filters[key] = value
+        return self
+
+    def order(self, *_a: Any, **_kw: Any) -> '_FakeQuery':
+        return self
+
+    def range(self, *_a: Any) -> '_FakeQuery':  # la paginación de job_results
         return self
 
     async def execute(self) -> _Res:

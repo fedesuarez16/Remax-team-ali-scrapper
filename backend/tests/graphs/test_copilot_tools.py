@@ -38,6 +38,12 @@ class _Query:
         self._eq.append((column, value))
         return self
 
+    def order(self, *_a: Any, **_kw: Any) -> '_Query':
+        return self
+
+    def range(self, *_a: Any) -> '_Query':  # la paginación de job_results
+        return self
+
     async def execute(self) -> _Res:
         return _Res([r for r in self._rows if all(r.get(c) == v for c, v in self._eq)])
 

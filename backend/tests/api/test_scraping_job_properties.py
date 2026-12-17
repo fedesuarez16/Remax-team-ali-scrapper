@@ -7,6 +7,7 @@ Fake `app.state.supabase` mirrors the fluent
 `search_property_results` join and `properties` fallback paths used by
 `get_job_properties`.
 """
+from typing import Any
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
@@ -26,6 +27,12 @@ class _FakeQuery:
 
     def eq(self, key: str, value) -> '_FakeQuery':
         self._filters[key] = value
+        return self
+
+    def order(self, *_a: Any, **_kw: Any) -> '_FakeQuery':
+        return self
+
+    def range(self, *_a: Any) -> '_FakeQuery':  # la paginación de job_results
         return self
 
     async def execute(self) -> _Res:
