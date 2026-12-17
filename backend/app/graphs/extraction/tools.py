@@ -53,8 +53,10 @@ EXTRACT_FILTERS_TOOL = {
                 'type': ['integer', 'null'],
                 'description': (
                     'Máximo de dormitorios. Sólo si el usuario pone un tope '
-                    'explícito ("hasta 3 dormitorios"). Para un valor exacto '
-                    '("2 dormitorios") poné dormitorios_min=dormitorios_max=2.'
+                    'explícito ("hasta 3 dormitorios", "1, 2 o 3 dormitorios"). '
+                    '"2 dormitorios" a secas es 2 O MÁS: dejá dormitorios_max en null. '
+                    'Sólo un valor exacto explícito ("exactamente 2 dormitorios") '
+                    'lleva dormitorios_min=dormitorios_max=2.'
                 ),
             },
             'ambientes_min': {
@@ -73,8 +75,18 @@ EXTRACT_FILTERS_TOOL = {
                     'NUNCA lo infieras de "N ambientes" ni de "N dormitorios" a secas.'
                 ),
             },
-            'm2_min': {'type': ['number', 'null']},
-            'm2_max': {'type': ['number', 'null']},
+            'm2_min': {
+                'type': ['number', 'null'],
+                'description': (
+                    'Superficie mínima en m². "aprox 80 m2" / "unos 80 m2" / '
+                    '"80 m2" → m2_min=72 y m2_max=88 (±10%). "más de 80 m2" → '
+                    'm2_min=80. En un terreno o lote es la superficie del lote.'
+                ),
+            },
+            'm2_max': {
+                'type': ['number', 'null'],
+                'description': 'Superficie máxima en m². "hasta 80 m2" → m2_max=80.',
+            },
         },
         'required': ['zonas'],
     },
@@ -128,13 +140,15 @@ SYSTEM_PROMPT = (
     'Sos un parser de búsquedas inmobiliarias para el mercado argentino. '
     'Interpretás lenguaje informal (ej: "2 amb", "depto", "para alquilar"). '
     'Dormitorios y ambientes son cosas distintas y van en CAMPOS distintos. '
-    '"2 dormitorios" → dormitorios_min=2 y dormitorios_max=2 (valor exacto), dejando '
-    'ambientes_min/max en null. "1, 2 o 3 dormitorios" → dormitorios_min=1, dormitorios_max=3. '
+    '"2 dormitorios" → dormitorios_min=2 y dormitorios_max=null (2 o más: a quien pide 2 '
+    'dormitorios le sirve un 3 en su precio), dejando ambientes_min/max en null. '
+    '"exactamente 2 dormitorios" → dormitorios_min=2 y dormitorios_max=2. '
+    '"1, 2 o 3 dormitorios" → dormitorios_min=1, dormitorios_max=3. '
     '"3 ambientes" → ambientes_min=3. Nunca traduzcas dormitorios a ambientes: los portales '
     'los filtran por separado y una búsqueda de 2 dormitorios trae el triple de avisos si se '
     'la manda como ambientes. '
-    'Fijá los *_max únicamente si el usuario pone un tope explícito ("hasta", "máximo", "como mucho"), '
-    'salvo el caso del valor exacto de dormitorios. '
+    'Fijá los *_max únicamente si el usuario pone un tope explícito ("hasta", "máximo", "como mucho", '
+    '"exactamente"). '
     'Si el precio viene en pesos (ARS), dejá precio en null salvo que sea claro. '
     'Llamá SIEMPRE a la herramienta extract_search_filters. '
     'Extraé TODAS las zonas mencionadas como una lista en "zonas" (una entrada por barrio o ciudad). '

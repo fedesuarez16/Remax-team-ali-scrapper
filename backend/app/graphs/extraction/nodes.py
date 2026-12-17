@@ -729,6 +729,24 @@ def _zonas_pedidas(f: ScrapingFilters) -> list[str]:
     return [z for z in ([f.zona_pedida] + f.zonas + f.localidades + [f.zona]) if z]
 
 
+def _superficie(p: NormalizedProperty) -> float | None:
+    """La superficie que la gente pide: la cubierta; en un terreno, la total.
+
+    MercadoLibre trae sólo `m2_cubiertos`: mirar sólo `m2_total` dejaba pasar
+    de 27 a 195 m² en una búsqueda de "aprox 80 m2".
+    """
+    if p.tipo_propiedad == 'terreno':
+        return p.m2_total if p.m2_total is not None else p.m2_cubiertos
+    return p.m2_cubiertos if p.m2_cubiertos is not None else p.m2_total
+
+
+def _dormitorios(p: NormalizedProperty) -> int | None:
+    """Los avisos traen ambientes: N ambientes son N-1 dormitorios (monoambiente, 0)."""
+    if p.ambientes is None or p.tipo_propiedad in ('terreno', 'local', 'oficina'):
+        return None
+    return max(p.ambientes - 1, 0)
+
+
 def _matches_filters(p: NormalizedProperty, f: ScrapingFilters | None) -> bool:
     """Search-result criteria. Missing data on a property never excludes it."""
     if f is None:
@@ -737,10 +755,17 @@ def _matches_filters(p: NormalizedProperty, f: ScrapingFilters | None) -> bool:
         return False
     if f.tipos_propiedad and p.tipo_propiedad not in f.tipos_propiedad:
         return False
-    if p.m2_total is not None:
-        if f.m2_min is not None and p.m2_total < f.m2_min:
+    m2 = _superficie(p)
+    if m2 is not None:
+        if f.m2_min is not None and m2 < f.m2_min:
             return False
-        if f.m2_max is not None and p.m2_total > f.m2_max:
+        if f.m2_max is not None and m2 > f.m2_max:
+            return False
+    dormitorios = _dormitorios(p)
+    if dormitorios is not None:
+        if f.dormitorios_min is not None and dormitorios < f.dormitorios_min:
+            return False
+        if f.dormitorios_max is not None and dormitorios > f.dormitorios_max:
             return False
     # La zona no se miraba acá, y los portales la filtran en el ORIGEN
     # (`_item_matches_zona`) mientras que el track de inmobiliarias no la
