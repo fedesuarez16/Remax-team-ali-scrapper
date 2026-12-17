@@ -21,6 +21,16 @@ EXTRACT_FILTERS_TOOL = {
                     'Si menciona una sola, devolvé una lista de un elemento.'
                 ),
             },
+            'referencia': {
+                'type': ['string', 'null'],
+                'description': (
+                    'Esquina o dirección PUNTUAL alrededor de la cual buscar, tal como '
+                    'la dijo el usuario, sin la ciudad. Ej: "zona calle 48 y 1" → '
+                    '"48 y 1"; "cerca de 7 e/ 45 y 46" → "7 e/ 45 y 46"; '
+                    '"por Calle 7 1234" → "Calle 7 1234". null si sólo nombra '
+                    'barrios o ciudades. La zona que la contiene va igual en "zonas".'
+                ),
+            },
             'tipo_operacion': {'type': ['string', 'null'],
                                'enum': ['venta', 'alquiler', 'alquiler_temp', None]},
             'tipos_propiedad': {

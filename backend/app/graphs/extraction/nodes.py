@@ -40,6 +40,7 @@ from app.services.llm_costs import (
     llm_budget_exhausted,
     record_llm_usage,
 )
+from app.services.referencia import RADIO_REFERENCIA_M, circulo, ubicar_referencia
 from app.services.zona import (
     address_fingerprint as _address_fingerprint,
     normalize_address as _normalize_address,
@@ -243,7 +244,33 @@ async def parse_query(state: ScrapingState, config: RunnableConfig) -> dict[str,
             'message': 'No pude identificar la zona. ¿En qué barrio o ciudad buscás?',
         }, config=config)
         return {'clarification_needed': True, 'filters': filters}
+    if filters.referencia:
+        await _guardar_radio_de_referencia(config, state.get('job_id'), filters)
     return {'clarification_needed': False, 'filters': filters}
+
+
+async def _guardar_radio_de_referencia(
+    config: RunnableConfig, job_id: str | None, filters: ScrapingFilters,
+) -> None:
+    """"zona 48 y 1" → círculo de 600 m guardado como `polygon` del job.
+
+    GET /{job_id}/properties ya clasifica dentro / fuera del polígono del job y
+    el mapa muestra los de adentro. Un polígono que dibujó el usuario manda: sólo
+    se completa si no hay. Si no se puede ubicar, se busca como antes.
+    """
+    sb = config['configurable'].get('supabase')
+    if sb is None or not job_id or not filters.referencia:
+        return
+    punto = await ubicar_referencia(filters.referencia, filters.zonas)
+    if punto is None:
+        _log.info('eferencia sin ubicar: %r (job %s)', filters.referencia, job_id)
+        return
+    try:
+        await sb.table('scraping_jobs').update(
+            {'polygon': circulo(punto, RADIO_REFERENCIA_M)},
+        ).eq('id', job_id).is_('polygon', 'null').execute()
+    except Exception as exc:  # sin radio, la búsqueda sigue como antes
+        _log.warning('eferencia: no se pudo guardar el radio del job %s: %s', job_id, exc)
 
 
 def _read_selection(state: ScrapingState) -> dict[str, Any]:

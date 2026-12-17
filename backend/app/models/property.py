@@ -125,6 +125,8 @@ class ScrapingFilters(BaseModel):
     # that separates the two, so it is what gates the override.
     barrio_portal_refs: dict[str, str] = {}
     zonas: list[str] = []            # all zonas parsed from the query
+    # Esquina o dirección puntual ("48 y 1"): se vuelve un círculo de 600 m en el job.
+    referencia: str | None = None
     localidades: list[str] = []      # localidades (partido/ciudad) for polygon searches; empty on chat path
     tipo_operacion: TipoOperacion | None = None
     tipos_propiedad: list[TipoPropiedad] = []
