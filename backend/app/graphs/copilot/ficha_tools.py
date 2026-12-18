@@ -15,7 +15,7 @@ import re
 from typing import Any
 
 from app.core.config import settings
-from app.api.v1.ficha_colecciones import COLECCIONES, ITEMS, titulo_para
+from app.api.v1.ficha_colecciones import COLECCIONES, ITEMS, sumar_items, titulo_para
 from app.graphs.copilot.deps import CopilotDeps, Handler, ToolResult, error
 from app.services import ficha, importer
 
@@ -88,6 +88,34 @@ FICHA_TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 },
             },
             'required': ['urls'],
+            'additionalProperties': False,
+        },
+    },
+    {
+        'name': 'agregar_a_seleccion',
+        'description': (
+            'Suma una o más publicaciones a una ficha de selección que YA existe: genera la '
+            'Ficha Propio de cada link y la agrega al final de la selección, a nombre del '
+            'agente de la selección. Usala cuando te pasan el link de una selección (/s/…) '
+            'y links nuevos para sumarle, o cuando piden agregar propiedades a una selección '
+            'que armaste antes en la charla. Las que ya estaban no se duplican. Devuelve el '
+            'mismo link de la selección y qué links no se pudieron leer.'
+        ),
+        'strict': True,
+        'input_schema': {
+            'type': 'object',
+            'properties': {
+                'seleccion': {
+                    'type': 'string',
+                    'description': 'El link de la selección (https://…/s/<id>) o su id.',
+                },
+                'urls': {
+                    'type': 'array',
+                    'items': {'type': 'string'},
+                    'description': 'Los links de las publicaciones a sumar, en orden.',
+                },
+            },
+            'required': ['seleccion', 'urls'],
             'additionalProperties': False,
         },
     },
@@ -204,24 +232,11 @@ async def _generar_ficha_propia(tool_input: dict[str, Any], deps: CopilotDeps) -
     return ToolResult(content)
 
 
-async def _armar_seleccion(tool_input: dict[str, Any], deps: CopilotDeps) -> ToolResult:
-    if deps.supabase is None:
-        return error('La base de datos no está disponible.')
-    raw = tool_input.get('urls')
-    urls = list(dict.fromkeys(
-        u.strip() for u in (raw if isinstance(raw, list) else [])
-        if isinstance(u, str) and u.strip()
-    ))
-    if not urls:
-        return error('Pasame al menos un link de publicación para armar la selección.')
-    no_links = [u for u in urls if not _LINK.match(u)]
-    if no_links:
-        return error(f'Esto no es un link (necesito la URL completa, https://…): {no_links[0]}')
-    if len(urls) > _SELECCION_MAX:
-        return error(f'Son {len(urls)} links; una selección lleva hasta {_SELECCION_MAX}.')
-
-    agente = _AGENTES.get(str(tool_input.get('agente') or ''))
-    cliente = str(tool_input.get('cliente') or '').strip()
+async def _crear_fichas(
+    urls: list[str], agente: tuple[str, str] | None, deps: CopilotDeps,
+) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    """Una Ficha Propio por link, de a pocas a la vez. Devuelve las fichas en
+    el orden de los links (sin repetir avisos) y los links que fallaron."""
     sem = asyncio.Semaphore(_SELECCION_CONCURRENCIA)
 
     async def una(url: str) -> dict[str, Any] | _FichaError:
@@ -241,6 +256,24 @@ async def _armar_seleccion(tool_input: dict[str, Any], deps: CopilotDeps) -> Too
         elif all(f['property_id'] != res['property']['id'] for f in fichas):
             # Dos links distintos pueden ser el mismo aviso (mismo portal_id).
             fichas.append({**_resumen_ficha(res['property']), 'url_original': url})
+    return fichas, fallidas
+
+
+async def _armar_seleccion(tool_input: dict[str, Any], deps: CopilotDeps) -> ToolResult:
+    if deps.supabase is None:
+        return error('La base de datos no está disponible.')
+    urls = _limpiar_urls(tool_input.get('urls'))
+    if not urls:
+        return error('Pasame al menos un link de publicación para armar la selección.')
+    no_links = [u for u in urls if not _LINK.match(u)]
+    if no_links:
+        return error(f'Esto no es un link (necesito la URL completa, https://…): {no_links[0]}')
+    if len(urls) > _SELECCION_MAX:
+        return error(f'Son {len(urls)} links; una selección lleva hasta {_SELECCION_MAX}.')
+
+    agente = _AGENTES.get(str(tool_input.get('agente') or ''))
+    cliente = str(tool_input.get('cliente') or '').strip()
+    fichas, fallidas = await _crear_fichas(urls, agente, deps)
     if not fichas:
         return error('No pude leer ninguna de las publicaciones, así que no armé la selección.')
 
@@ -268,6 +301,64 @@ async def _armar_seleccion(tool_input: dict[str, Any], deps: CopilotDeps) -> Too
     if agente:
         content['agente'] = agente[0]
     return ToolResult(content)
+
+
+_SELECCION_ID = re.compile(r'/s/([^/?#\s]+)')
+
+
+def _seleccion_id(raw: str) -> str:
+    """Id de la selección desde su link público (`…/s/<id>`) o el id pelado."""
+    raw = raw.strip()
+    m = _SELECCION_ID.search(raw)
+    if m:
+        return m.group(1)
+    return '' if '/' in raw or ' ' in raw else raw
+
+
+def _limpiar_urls(raw: Any) -> list[str]:
+    return list(dict.fromkeys(
+        u.strip() for u in (raw if isinstance(raw, list) else [])
+        if isinstance(u, str) and u.strip()
+    ))
+
+
+async def _agregar_a_seleccion(tool_input: dict[str, Any], deps: CopilotDeps) -> ToolResult:
+    if deps.supabase is None:
+        return error('La base de datos no está disponible.')
+    coleccion_id = _seleccion_id(str(tool_input.get('seleccion') or ''))
+    if not coleccion_id:
+        return error('Pasame el link de la selección (…/s/<id>) a la que hay que sumar.')
+    urls = _limpiar_urls(tool_input.get('urls'))
+    if not urls:
+        return error('Pasame al menos un link de publicación para sumar a la selección.')
+    no_links = [u for u in urls if not _LINK.match(u)]
+    if no_links:
+        return error(f'Esto no es un link (necesito la URL completa, https://…): {no_links[0]}')
+    if len(urls) > _SELECCION_MAX:
+        return error(f'Son {len(urls)} links; se suman hasta {_SELECCION_MAX} por vez.')
+
+    res = await deps.supabase.table(COLECCIONES).select('*').eq('id', coleccion_id).execute()
+    if not res.data:
+        return error('No encontré esa selección; revisá el link.')
+    email = res.data[0].get('agente_email')
+    agente = next((a for a in _AGENTES.values() if a[1] == email), (email, email) if email else None)
+
+    fichas, fallidas = await _crear_fichas(urls, agente, deps)
+    if not fichas:
+        return error('No pude leer ninguna de las publicaciones, así que no sumé nada.')
+
+    nuevos, existentes = await sumar_items(
+        deps.supabase, coleccion_id, [f['property_id'] for f in fichas],
+    )
+    ya = {str(i['property_id']) for i in existentes}
+    agregados = {str(i['property_id']) for i in nuevos}
+    return ToolResult({
+        'coleccion_id': coleccion_id,
+        'link': _seleccion_link(coleccion_id),
+        'agregadas': [f for f in fichas if f['property_id'] in agregados],
+        'ya_estaban': [f for f in fichas if f['property_id'] in ya],
+        'fallidas': fallidas,
+    })
 
 
 async def _leer_publicacion(tool_input: dict[str, Any], deps: CopilotDeps) -> ToolResult:
@@ -300,5 +391,6 @@ def _seleccion_link(coleccion_id: str) -> str:
 FICHA_HANDLERS: dict[str, Handler] = {
     'generar_ficha_propia': _generar_ficha_propia,
     'armar_seleccion': _armar_seleccion,
+    'agregar_a_seleccion': _agregar_a_seleccion,
     'leer_publicacion': _leer_publicacion,
 }

@@ -205,6 +205,9 @@ _URLS = [
 
 
 class _SeleccionQuery(_Query):
+    def select(self, *_a: Any, **_kw: Any) -> '_SeleccionQuery':
+        return self
+
     def insert(self, rows: dict[str, Any] | list[dict[str, Any]]) -> '_SeleccionQuery':
         self._insert = rows if isinstance(rows, list) else [rows]
         return self
@@ -340,3 +343,118 @@ async def test_armar_seleccion_rejects_texts_that_are_not_links(portales: dict[s
     assert result.is_error
     assert 'depto en 7 y 50' in result.content['error']
     assert portales['import'] == []
+
+
+# ── agregar_a_seleccion: sumar links a una selección que ya existe ─────────
+
+_SEL = 'sel-1'
+
+
+def _con_seleccion(**coleccion: Any) -> _SeleccionSupabase:
+    return _SeleccionSupabase({
+        'ficha_colecciones': [{'id': _SEL, 'titulo': 'Propiedades para Romina', **coleccion}],
+        'ficha_coleccion_items': [
+            {'id': 'i-1', 'coleccion_id': _SEL, 'property_id': 'p-1.html', 'orden': 0},
+        ],
+        'properties': [{'id': 'p-1.html', 'titulo': 'Aviso 1.html'}],
+    })
+
+
+def test_agregar_a_seleccion_is_offered_to_the_model() -> None:
+    assert 'agregar_a_seleccion' in {t['name'] for t in TOOL_DEFINITIONS}
+
+
+async def test_agregar_a_seleccion_appends_new_links_at_the_end(portales: dict[str, Any]) -> None:
+    sb = _con_seleccion()
+    deps = CopilotDeps(supabase=sb, launch_search=_never_launch)
+
+    result = await execute_tool(
+        'agregar_a_seleccion',
+        {'seleccion': f'https://app.test/s/{_SEL}', 'urls': [_URLS[1], _URLS[2]]},
+        deps,
+    )
+
+    assert not result.is_error, result.content
+    items = sorted(sb.tables['ficha_coleccion_items'], key=lambda i: i['orden'])
+    assert [i['property_id'] for i in items] == ['p-1.html', 'p-om/b-2', 'p-3.html']
+    assert result.content['link'] == f'https://app.test/s/{_SEL}'
+    assert [f['link'] for f in result.content['agregadas']] == [
+        'https://app.test/p/p-om/b-2', 'https://app.test/p/p-3.html',
+    ]
+    assert result.content['ya_estaban'] == []
+    assert result.content['fallidas'] == []
+    assert portales['enrich'] == 2
+
+
+async def test_agregar_a_seleccion_accepts_the_bare_id(portales: dict[str, Any]) -> None:
+    sb = _con_seleccion()
+    deps = CopilotDeps(supabase=sb, launch_search=_never_launch)
+
+    result = await execute_tool('agregar_a_seleccion', {'seleccion': _SEL, 'urls': [_URLS[2]]}, deps)
+
+    assert not result.is_error, result.content
+    assert len(sb.tables['ficha_coleccion_items']) == 2
+
+
+async def test_agregar_a_seleccion_stamps_the_selection_agent(portales: dict[str, Any]) -> None:
+    sb = _con_seleccion(agente_email='nali@remax.com.ar')
+    deps = CopilotDeps(supabase=sb, launch_search=_never_launch)
+
+    result = await execute_tool('agregar_a_seleccion', {'seleccion': _SEL, 'urls': [_URLS[2]]}, deps)
+
+    assert not result.is_error, result.content
+    nueva = next(p for p in sb.tables['properties'] if p['id'] == 'p-3.html')
+    assert nueva['agente_email'] == 'nali@remax.com.ar'
+
+
+async def test_agregar_a_seleccion_does_not_duplicate_what_is_already_there(
+    portales: dict[str, Any],
+) -> None:
+    sb = _con_seleccion()
+    deps = CopilotDeps(supabase=sb, launch_search=_never_launch)
+
+    result = await execute_tool(
+        'agregar_a_seleccion', {'seleccion': _SEL, 'urls': [_URLS[0], _URLS[2]]}, deps,
+    )
+
+    assert not result.is_error, result.content
+    assert [i['property_id'] for i in sb.tables['ficha_coleccion_items']] == ['p-1.html', 'p-3.html']
+    assert [f['url_original'] for f in result.content['ya_estaban']] == [_URLS[0]]
+
+
+async def test_agregar_a_seleccion_reports_unreadable_links(portales: dict[str, Any]) -> None:
+    portales['fallan'].add(_URLS[1])
+    sb = _con_seleccion()
+    deps = CopilotDeps(supabase=sb, launch_search=_never_launch)
+
+    result = await execute_tool(
+        'agregar_a_seleccion', {'seleccion': _SEL, 'urls': [_URLS[1], _URLS[2]]}, deps,
+    )
+
+    assert not result.is_error, result.content
+    assert [f['url'] for f in result.content['fallidas']] == [_URLS[1]]
+    assert len(sb.tables['ficha_coleccion_items']) == 2
+
+
+async def test_agregar_a_seleccion_unknown_selection_is_an_error(portales: dict[str, Any]) -> None:
+    deps = CopilotDeps(supabase=_con_seleccion(), launch_search=_never_launch)
+
+    result = await execute_tool(
+        'agregar_a_seleccion', {'seleccion': 'https://app.test/s/otra', 'urls': [_URLS[2]]}, deps,
+    )
+
+    assert result.is_error
+    assert portales['import'] == []
+
+
+async def test_agregar_a_seleccion_with_no_readable_link_is_an_error(
+    portales: dict[str, Any],
+) -> None:
+    portales['fallan'].add(_URLS[2])
+    sb = _con_seleccion()
+    deps = CopilotDeps(supabase=sb, launch_search=_never_launch)
+
+    result = await execute_tool('agregar_a_seleccion', {'seleccion': _SEL, 'urls': [_URLS[2]]}, deps)
+
+    assert result.is_error
+    assert len(sb.tables['ficha_coleccion_items']) == 1

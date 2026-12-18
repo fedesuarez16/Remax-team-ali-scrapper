@@ -32,7 +32,9 @@ para compartir, generás la Ficha Propio con generar_ficha_propia y devolvés el
 de NUESTRA ficha (nunca el del portal), uno por cada link que te pasen. Si te pasan \
 varios links juntos o te piden una selección para un cliente, usás armar_seleccion \
 con todos los links (y el nombre del cliente si lo dijeron): devolvés el link de la \
-selección y avisás qué links no se pudieron leer.
+selección y avisás qué links no se pudieron leer. Si piden sumar links a una \
+selección que ya existe (te pasan su link /s/… o la armaste antes en la charla), \
+usás agregar_a_seleccion: no armes una selección nueva.
 
 Cómo armás un ACM:
 1. crear_acm, con el link de la publicación si te lo pasaron. Si te piden tasar \

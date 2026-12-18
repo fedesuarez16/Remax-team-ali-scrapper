@@ -174,6 +174,6 @@ async def test_model_receives_tools_and_system_prompt() -> None:
         'buscar_propiedades', 'estado_busqueda', 'listar_resultados',
         'crear_acm', 'ver_acm', 'actualizar_acm', 'buscar_comparables',
         'elegir_comparables', 'valuar_acm', 'listar_acms', 'generar_ficha_propia', 'leer_publicacion',
-        'armar_seleccion',
+        'armar_seleccion', 'agregar_a_seleccion',
     }
     assert call['system']
