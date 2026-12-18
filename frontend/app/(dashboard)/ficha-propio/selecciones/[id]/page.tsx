@@ -2,10 +2,10 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
-import { ArrowLeft, Check, Copy, Eye, EyeOff, Loader2, Pencil, Send, Sparkles } from 'lucide-react'
+import { ArrowLeft, Check, Copy, Eye, EyeOff, Link2, Loader2, Pencil, Plus, Send, Sparkles } from 'lucide-react'
 import { agenteByEmail } from '@/lib/ficha'
 import {
-  actualizarColeccion, coleccionUrl, comentarItem, cuandoFue, leerColeccion, marcarColeccionEnviada,
+  actualizarColeccion, agregarLink, coleccionUrl, comentarItem, cuandoFue, leerColeccion, marcarColeccionEnviada,
   quitarItem, reordenarColeccion, type Coleccion, type ColeccionDetalle,
 } from '@/lib/colecciones'
 import { ColeccionView } from '@/components/ficha/coleccion/ColeccionView'
@@ -22,6 +22,9 @@ export default function SeleccionEditorPage() {
   const [preview, setPreview] = useState(false)
   const [copiado, setCopiado] = useState(false)
   const [aviso, setAviso] = useState<string | null>(null)
+  const [link, setLink] = useState('')
+  const [agregando, setAgregando] = useState(false)
+  const [errorLink, setErrorLink] = useState<string | null>(null)
 
   useEffect(() => {
     if (!id) return
@@ -101,6 +104,30 @@ export default function SeleccionEditorPage() {
     setDetalle((d) => d && { ...d, items: d.items.filter((it) => it.property_id !== pid) })
   }
 
+  const agregar = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const url = link.trim()
+    if (!url || agregando) return
+    if (!/^https?:\/\/\S+$/.test(url)) {
+      setErrorLink('Pegá el link completo de la publicación (https://…).')
+      return
+    }
+    setAgregando(true)
+    setErrorLink(null)
+    const res = await agregarLink(id, url)
+    setAgregando(false)
+    if (!res.ok) {
+      setErrorLink(res.error)
+      return
+    }
+    setLink('')
+    if (res.yaEstaba) {
+      fallo('Esa propiedad ya estaba en la selección.')
+      return
+    }
+    setDetalle((d) => d && { ...d, items: [...d.items, res.item] })
+  }
+
   const copiar = async () => {
     try {
       await navigator.clipboard.writeText(url)
@@ -156,6 +183,30 @@ export default function SeleccionEditorPage() {
             ) : null}
           </div>
         </div>
+        {!preview && (
+          <form onSubmit={agregar} className="mx-auto mb-3 max-w-5xl px-4 sm:px-0">
+            <div className="flex items-center gap-2 rounded-xl border border-border bg-card p-2">
+              <Link2 className="ml-1 size-4 shrink-0 text-muted-foreground" />
+              <input
+                type="url"
+                value={link}
+                onChange={(e) => setLink(e.target.value)}
+                disabled={agregando}
+                placeholder="Pegá el link de una publicación para sumarla a la selección"
+                className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground disabled:opacity-60"
+              />
+              <button
+                type="submit"
+                disabled={agregando || !link.trim()}
+                className="flex shrink-0 items-center gap-1.5 rounded-lg bg-foreground px-3 py-1.5 text-xs font-medium text-background transition hover:bg-foreground/90 disabled:opacity-50"
+              >
+                {agregando ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
+                {agregando ? 'Generando ficha…' : 'Agregar'}
+              </button>
+            </div>
+            {errorLink && <p className="mt-1 px-1 text-xs text-destructive">{errorLink}</p>}
+          </form>
+        )}
         {preview ? (
           <ColeccionView key="cliente" detalle={detalle} modo="cliente" />
         ) : (

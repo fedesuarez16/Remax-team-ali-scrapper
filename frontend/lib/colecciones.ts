@@ -108,6 +108,25 @@ export async function comentarItem(id: string, propertyId: string, comentario: s
   return !!(await send(`/${encodeURIComponent(id)}/items/${encodeURIComponent(propertyId)}`, 'PATCH', { comentario }))
 }
 
+/** Suma una propiedad a una selección ya creada desde el link del portal:
+ *  genera su Ficha Propio y la deja última. Tarda unos segundos (import + IA). */
+export async function agregarLink(
+  id: string, url: string,
+): Promise<{ ok: true; item: ColeccionItem; yaEstaba: boolean } | { ok: false; error: string }> {
+  try {
+    const res = await fetch(`${BASE}/${encodeURIComponent(id)}/items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url }),
+    })
+    const data = await res.json().catch(() => null)
+    if (!res.ok) return { ok: false, error: data?.detail ?? 'No se pudo agregar la propiedad.' }
+    return { ok: true, item: data.item as ColeccionItem, yaEstaba: !!data.ya_estaba }
+  } catch {
+    return { ok: false, error: 'No se pudo conectar con el servidor.' }
+  }
+}
+
 export async function quitarItem(id: string, propertyId: string): Promise<boolean> {
   return !!(await send(`/${encodeURIComponent(id)}/items/${encodeURIComponent(propertyId)}`, 'DELETE'))
 }

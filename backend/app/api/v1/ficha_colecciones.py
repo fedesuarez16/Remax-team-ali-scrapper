@@ -19,12 +19,17 @@ catch-all `/{property_id}` de `/properties`.
 """
 from __future__ import annotations
 
+import logging
+import re
 from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 
 from app.core.database import chunk_for_in_filter
+from app.services import ficha, importer
+
+log = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -32,6 +37,7 @@ COLECCIONES = 'ficha_colecciones'
 ITEMS = 'ficha_coleccion_items'
 
 CALIFICACIONES = {'interesa', 'no_interesa'}
+_LINK = re.compile(r'^https?://\S+$')
 # Lo único que el agente puede tocar de la colección por PATCH. `enviada_at`
 # tiene su propio endpoint: es un sello del sistema, no un texto editable.
 EDITABLES = {'cliente', 'titulo', 'subtitulo', 'agente_email', 'mostrar_mapa'}
@@ -66,6 +72,28 @@ async def _get_coleccion(sb: Any, coleccion_id: str) -> dict[str, Any]:
     if not res.data:
         raise HTTPException(status_code=404, detail='La selección no existe o fue eliminada.')
     return dict(res.data[0])
+
+
+async def sumar_items(
+    sb: Any, coleccion_id: str, property_ids: list[str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Suma propiedades al FINAL de una selección existente, en el orden dado.
+
+    Las que ya estaban no se duplican ni se mueven. Devuelve
+    ``(items_nuevos, items_que_ya_estaban)``. Lo usan la web y el copiloto."""
+    res = await sb.table(ITEMS).select('*').eq('coleccion_id', coleccion_id).execute()
+    actuales = {str(i['property_id']): dict(i) for i in res.data or []}
+    existentes = [actuales[p] for p in dict.fromkeys(property_ids) if p in actuales]
+    faltan = [p for p in dict.fromkeys(property_ids) if p not in actuales]
+    if not faltan:
+        return [], existentes
+
+    base = max((int(i.get('orden') or 0) for i in actuales.values()), default=-1) + 1
+    ins = await sb.table(ITEMS).insert([
+        {'coleccion_id': coleccion_id, 'property_id': pid, 'orden': base + i}
+        for i, pid in enumerate(faltan)
+    ]).execute()
+    return [dict(r) for r in ins.data or []], existentes
 
 
 def _require_sb(request: Request) -> Any:
@@ -223,6 +251,55 @@ async def reorder_coleccion(request: Request, coleccion_id: str, body: dict) -> 
             .eq('coleccion_id', coleccion_id).eq('property_id', pid).execute()
         )
     return {'ok': True}
+
+
+@router.post('/{coleccion_id}/items')
+async def agregar_link(request: Request, coleccion_id: str, body: dict) -> dict[str, Any]:
+    """Suma una propiedad a una selección ya creada a partir del link de un
+    portal. Body: ``{"url": "https://..."}``.
+
+    Hace lo mismo que "Generar Ficha Propio" (importar + enriquecer), con la
+    ficha a nombre del agente de la selección, y la deja ÚLTIMA. Si esa
+    propiedad ya está en la selección no la duplica: devuelve el item que ya
+    estaba con ``ya_estaba: true``."""
+    url = str(body.get('url') or '').strip()
+    if not _LINK.match(url):
+        raise HTTPException(status_code=400, detail='Pegá el link completo de la publicación (https://…).')
+    sb = _require_sb(request)
+    coleccion = await _get_coleccion(sb, coleccion_id)
+
+    try:
+        imported = await importer.import_property_from_url(sb, url)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f'No pude leer la publicación: {exc}') from exc
+    prop: dict[str, Any] = imported['property']
+    prop_id = prop.get('id')
+    if not prop_id:
+        raise HTTPException(status_code=422, detail='La publicación se leyó pero no quedó guardada.')
+
+    # Misma regla que el import: generar la ficha es asignarla al agente.
+    agente_email = coleccion.get('agente_email')
+    if agente_email and prop.get('agente_email') != agente_email:
+        upd = await sb.table('properties').update({'agente_email': agente_email}).eq('id', prop_id).execute()
+        if upd.data:
+            prop = dict(upd.data[0])
+
+    # Sin destacados la ficha igual se ve con la descripción cruda: no es
+    # motivo para no sumarla.
+    try:
+        prop = await ficha.enrich_ficha(
+            prop, sb, refresh_gallery=not imported.get('gallery_complete', False),
+        )
+    except Exception:
+        log.exception('enrich_ficha failed for %s', prop_id)
+
+    nuevos, existentes = await sumar_items(sb, coleccion_id, [str(prop_id)])
+    if existentes:
+        return {'item': {**existentes[0], 'property': prop}, 'ya_estaba': True}
+    if not nuevos:
+        raise HTTPException(status_code=500, detail='No se pudo sumar la propiedad a la selección.')
+    item = {'comentario': None, 'calificacion': None, 'vista_at': None, **nuevos[0]}
+    return {'item': {**item, 'property': prop}, 'ya_estaba': False}
 
 
 @router.patch('/{coleccion_id}/items/{property_id}')
