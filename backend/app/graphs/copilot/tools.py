@@ -20,6 +20,7 @@ from app.core.config import settings
 from app.graphs.copilot.acm_tools import ACM_HANDLERS, ACM_TOOL_DEFINITIONS
 from app.graphs.copilot.deps import CopilotDeps, Handler, SearchLauncher, ToolResult
 from app.graphs.copilot.deps import error as _error
+from app.graphs.copilot.ficha_tools import FICHA_HANDLERS, FICHA_TOOL_DEFINITIONS
 
 log = logging.getLogger(__name__)
 
@@ -103,6 +104,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         },
     },
     *ACM_TOOL_DEFINITIONS,
+    *FICHA_TOOL_DEFINITIONS,
 ]
 
 
@@ -235,4 +237,5 @@ _HANDLERS: dict[str, Handler] = {
     'estado_busqueda': _estado_busqueda,
     'listar_resultados': _listar_resultados,
     **ACM_HANDLERS,
+    **FICHA_HANDLERS,
 }

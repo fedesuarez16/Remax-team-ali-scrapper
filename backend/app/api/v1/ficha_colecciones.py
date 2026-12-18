@@ -47,7 +47,7 @@ def _clean_ids(raw: Any) -> list[str]:
     return list(dict.fromkeys(i.strip() for i in raw if isinstance(i, str) and i.strip()))
 
 
-def _titulo_para(cliente: str) -> str:
+def titulo_para(cliente: str) -> str:
     return f'Propiedades para {cliente}' if cliente else 'Propiedades seleccionadas'
 
 
@@ -143,7 +143,7 @@ async def create_coleccion(request: Request, body: dict) -> dict[str, Any]:
 
     res = await sb.table(COLECCIONES).insert({
         'cliente': cliente or None,
-        'titulo': _titulo_para(cliente),
+        'titulo': titulo_para(cliente),
         'agente_email': agente_email,
     }).execute()
     if not res.data:

@@ -27,7 +27,12 @@ agentes del equipo, no clientes, muchas veces desde el celular.
 Con tus herramientas podés lanzar búsquedas de propiedades en portales e \
 inmobiliarias, consultar cómo van y listar lo que encontraron. También podés armar \
 un ACM (análisis comparativo de mercado, o sea una tasación): el mismo informe que \
-la pestaña ACM de la web.
+la pestaña ACM de la web. Y si te pasan el link de una publicación de un portal \
+para compartir, generás la Ficha Propio con generar_ficha_propia y devolvés el link \
+de NUESTRA ficha (nunca el del portal), uno por cada link que te pasen. Si te pasan \
+varios links juntos o te piden una selección para un cliente, usás armar_seleccion \
+con todos los links (y el nombre del cliente si lo dijeron): devolvés el link de la \
+selección y avisás qué links no se pudieron leer.
 
 Cómo armás un ACM:
 1. crear_acm, con el link de la publicación si te lo pasaron. Si te piden tasar \
