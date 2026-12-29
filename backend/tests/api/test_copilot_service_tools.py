@@ -116,3 +116,21 @@ async def test_closed_when_token_not_configured(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(settings, 'COPILOT_SERVICE_TOKEN', '')
     assert (await _call('GET', '/tools', token='')).status_code == 503
     assert (await _call('GET', '/tools', token='cualquiera')).status_code == 503
+
+
+async def test_verificar_alternativas_exige_token_y_devuelve_resultados(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake(_sb: Any, urls: list[str]) -> list[dict[str, Any]]:
+        if not urls:
+            raise ValueError('Pegá al menos un link')
+        return [{'url': u, 'estado': 'publicada', 'motivo': 'ok', 'datos': None} for u in urls]
+
+    monkeypatch.setattr(api, 'verificar_alternativas', fake)
+    body = {'urls': ['https://x.com/1']}
+
+    assert (await _call('POST', '/verificar-alternativas', token=None, json=body)).status_code == 401
+    res = await _call('POST', '/verificar-alternativas', json=body)
+    assert res.status_code == 200
+    assert res.json()['resultados'][0]['url'] == 'https://x.com/1'
+    assert (await _call('POST', '/verificar-alternativas', json={'urls': []})).status_code == 422

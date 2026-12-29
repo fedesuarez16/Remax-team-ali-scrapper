@@ -3410,8 +3410,34 @@ _REMAX_PAGE_FUNCTION = r"""async function pageFunction(context) {
         return { status: 0, body: null };
       }
     };
+    // 'page': la página del aviso trae embebidas (`ng-state`) las respuestas de
+    // la API. Resuelve los links por código (/420161532-16), que la API directa
+    // rechaza con 401. De a 5 para no castigar al sitio.
+    const readPage = async (j) => {
+      const { path } = jobs[j];
+      const rec = { job: j, kind: 'page', path, status: 0, consultas: [] };
+      try {
+        const r = await fetch(path);
+        rec.status = r.status;
+        const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+        const state = JSON.parse(doc.getElementById('ng-state').textContent);
+        for (const v of Object.values(state)) {
+          if (!v || !/\/listings\/findBy/.test(v.u || '')) continue;
+          const { photos, description, associate, listBroker, geo, ...item } =
+            (v.b || {}).data || {};
+          rec.consultas.push({
+            item: item.id ? item : null, mensaje: (v.b || {}).message || null });
+        }
+      } catch (e) {}
+      out.push(rec);
+    };
+    const pages = jobs.map((job, j) => (job.kind === 'page' ? j : -1)).filter((j) => j >= 0);
+    for (let i = 0; i < pages.length; i += 5) {
+      await Promise.all(pages.slice(i, i + 5).map(readPage));
+    }
     for (let j = 0; j < jobs.length; j++) {
       const job = jobs[j];
+      if (job.kind === 'page') continue;
       if (job.kind === 'geo') {
         const r = await getJson(
           base + '/search/findAll/' + encodeURIComponent(job.query) + '?level=1');

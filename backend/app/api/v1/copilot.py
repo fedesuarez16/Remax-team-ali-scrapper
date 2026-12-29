@@ -20,6 +20,7 @@ from app.api.v1.scraping import launch_search_headless
 from app.core.config import settings
 from app.graphs.copilot.tools import TOOL_DEFINITIONS, CopilotDeps, execute_tool
 from app.services.copilot_turn import CopilotTurnDeps, CopilotTurnError, run_copilot_turn
+from app.services.verificar_alternativas import verificar_alternativas
 
 router = APIRouter()
 
@@ -112,3 +113,18 @@ async def ejecutar_tool(
     )
     r = await execute_tool(nombre, body, deps)
     return {'resultado': r.content, 'error': r.is_error}
+
+
+class VerificarAlternativasRequest(BaseModel):
+    urls: list[str]
+
+
+@router.post('/verificar-alternativas', dependencies=[Depends(_servicio)])
+async def post_verificar_alternativas(
+    body: VerificarAlternativasRequest, request: Request,
+) -> dict[str, Any]:
+    """Solapa "Alternativas" del CRM: qué links siguen publicados. Sólo consulta."""
+    try:
+        return {'resultados': await verificar_alternativas(request.app.state.supabase, body.urls)}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
