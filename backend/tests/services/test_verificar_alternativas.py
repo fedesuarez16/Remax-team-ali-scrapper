@@ -7,10 +7,12 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
 import pytest
 
 from app.services import verificar_alternativas as va
 from app.services.cleaner import CheckResult
+from app.services.importer import PortalBlocked
 
 R1 = 'https://www.remax.com.ar/420161532-16?associate=420161202'
 R2 = 'https://www.remax.com.ar/421941033-63?associate=420161202'
@@ -68,6 +70,34 @@ def remax(monkeypatch: pytest.MonkeyPatch) -> dict:
 
     monkeypatch.setattr(va, '_remax_browser_jobs', _fake)
     monkeypatch.setattr(va, '_remax_via_apify', lambda: True)
+    return estado
+
+
+ZP = 'https://www.zonaprop.com.ar/propiedades/clasificado/veclapin-depto-60309242.html'
+# Recorte de una ficha real: el texto "ya no está publicado" viene en TODAS, activas incluidas.
+ZP_HTML = '''<script>let postingStatus = ""; postingStatus = "ONLINE"; premier = true;
+const mainFeatures = {"CFT100":{"label":"tot.","measure":"m²","value":"70"},
+"CFT101":{"label":"cub.","measure":"m²","value":"60"},"CFT2":{"label":"dorm.","value":"2"},
+"CFT7":{"label":"coch.","value":"1"}}
+CFT3 = 1; const avisoInfo = { 'offline': 'Este aviso ya no está publicado',
+'address': {"name":"6 y 55","visibility":"EXACT"}, 'mapZoom': 16,
+'realEstateType': {"name":"Apartamento","realEstateTypeId":"2"},
+'pricesData': [{"operationType":{"name":"venta"},"prices":[{"isoCode":"USD","amount":87000}]}],
+};</script>'''
+
+
+@pytest.fixture(autouse=True)
+def lectura(monkeypatch: pytest.MonkeyPatch) -> dict:
+    """La lectura por proxy/browser. Por defecto, el portal bloquea."""
+    estado: dict = {'html': None, 'error': PortalBlocked('bloqueado'), 'calls': []}
+
+    async def _fake(url: str) -> str:
+        estado['calls'].append(url)
+        if estado['html'] is None:
+            raise estado['error']
+        return estado['html']
+
+    monkeypatch.setattr(va, '_fetch_html', _fake)
     return estado
 
 
@@ -139,7 +169,7 @@ async def test_ficha_inexistente_o_de_baja_es_caida(remax: dict) -> None:
 
 async def test_ficha_vale_lo_que_vale_su_aviso_de_origen(remax: dict) -> None:
     fila = {
-        'id': UUID, 'baja_at': None, 'url_origen': 'https://www.zonaprop.com.ar/x-1.html',
+        'id': UUID, 'baja_at': None, 'url_origen': 'https://www.inmobiliaria.com.ar/x-1.html',
         'direccion': '70 entre 11 y 12', 'tipo_propiedad': 'departamento', 'dormitorios': 1,
         'm2_total': 42, 'precio': 60000, 'moneda': 'USD',
     }
@@ -181,3 +211,67 @@ async def test_limites() -> None:
         await va.verificar_alternativas(None, [])
     with pytest.raises(ValueError):
         await va.verificar_alternativas(None, [f'https://x.com/{i}' for i in range(51)])
+
+
+def _http_error(status: int) -> httpx.HTTPStatusError:
+    req = httpx.Request('GET', ZP)
+    return httpx.HTTPStatusError('x', request=req, response=httpx.Response(status, request=req))
+
+
+async def test_zonaprop_publicada_con_datos(lectura: dict) -> None:
+    lectura['html'] = ZP_HTML
+    [r] = await va.verificar_alternativas(None, [ZP], checker=_nunca)
+    assert r['estado'] == 'publicada'
+    assert r['datos'] == {
+        'direccion': '6 y 55', 'tipo': 'Apartamento', 'dormitorios': 2, 'm2_total': 70,
+        'm2_cubiertos': 60, 'm2_terreno': None, 'cocheras': 1, 'extras': [],
+        'precio': 87000, 'moneda': 'USD',
+    }
+
+
+@pytest.mark.parametrize('status', [404, 410])
+async def test_zonaprop_finalizada_es_caida(lectura: dict, status: int) -> None:
+    lectura['error'] = _http_error(status)
+    [r] = await va.verificar_alternativas(None, [ZP], checker=_nunca)
+    assert r['estado'] == 'caida'
+
+
+@pytest.mark.parametrize('caso', ['bloqueo', '500', 'sin_estado', 'otro_estado'])
+async def test_zonaprop_dudoso_nunca_es_caida(lectura: dict, caso: str) -> None:
+    if caso == '500':
+        lectura['error'] = _http_error(500)
+    elif caso == 'sin_estado':
+        lectura['html'] = '<html>otra cosa</html>'
+    elif caso == 'otro_estado':
+        lectura['html'] = ZP_HTML.replace('"ONLINE"', '"PAUSED"')
+    [r] = await va.verificar_alternativas(None, [ZP], checker=_nunca)
+    assert r['estado'] == 'sin_verificar'
+
+
+def test_zonaprop_no_toma_hectareas_como_m2() -> None:
+    datos = va._datos_zonaprop(ZP_HTML.replace('"m²"', '"ha"'))
+    assert datos['m2_total'] is None
+    assert datos['m2_cubiertos'] is None
+
+
+async def _bloqueado(_url: str, *, client: Any) -> CheckResult:
+    return CheckResult('unknown', 'HTTP 403')
+
+
+async def test_otro_portal_bloqueado_se_reintenta_por_el_camino_de_importacion(
+    lectura: dict,
+) -> None:
+    url = 'https://www.argenprop.com/depto--1'
+    lectura['html'] = '<html><body>Departamento en venta</body></html>'
+    [r] = await va.verificar_alternativas(None, [url], checker=_bloqueado)
+    assert r['estado'] == 'publicada'
+    lectura['html'] = '<html><body>La propiedad que buscas ya no está disponible</body></html>'
+    [r] = await va.verificar_alternativas(None, [url], checker=_bloqueado)
+    assert r['estado'] == 'caida'
+
+
+async def test_los_reintentos_pagos_tienen_tope(lectura: dict) -> None:
+    urls = [f'https://www.argenprop.com/depto--{i}' for i in range(va._MAX_REINTENTOS + 3)]
+    res = await va.verificar_alternativas(None, urls, checker=_bloqueado)
+    assert len(lectura['calls']) == va._MAX_REINTENTOS
+    assert {r['estado'] for r in res} == {'sin_verificar'}

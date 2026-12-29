@@ -168,8 +168,9 @@ async def check_url(url: str, *, client: Any) -> CheckResult:
     status = int(getattr(resp, 'status_code', 0) or 0)
     if status in _DEAD_STATUS:
         return CheckResult('dead', f'HTTP {status} — el aviso ya no existe')
-    if status < 200 or status >= 400:
+    if status < 200 or status == 202 or status >= 400:
         # 403/429/5xx: el portal nos bloqueó o se cayó. No sabemos nada.
+        # 202: el desafío antibot de Argenprop, igual para un aviso inventado.
         return CheckResult('unknown', f'HTTP {status} — no se pudo verificar')
 
     final_url = str(getattr(resp, 'url', '') or '')

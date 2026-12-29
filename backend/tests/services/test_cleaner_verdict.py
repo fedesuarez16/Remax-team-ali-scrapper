@@ -225,3 +225,9 @@ async def test_a_url_that_was_already_the_home_is_not_dead_by_redirect() -> None
         url='https://portal.com/',
     )
     assert result.verdict == 'alive'
+
+
+async def test_202_challenge_is_unknown_not_alive() -> None:
+    """Argenprop contesta su desafío antibot con 202, hasta para un aviso inventado."""
+    result = await _check(_FakeResponse(202, '<html></html>'))
+    assert result.verdict == 'unknown'

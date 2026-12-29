@@ -10,24 +10,34 @@ por `caida`; un bloqueo o un error del portal es `sin_verificar`.
   `listingStatus`, o el mensaje "No se encuentra propiedad con...".
 - Fichas de PropSearch (`/p/{id}`): la página responde 200 aunque no exista, así
   que se mira la base y además el aviso de origen.
-- Otros portales: `cleaner.check_url`.
+- ZonaProp: se lee como en la importación de fichas (proxy residencial); la
+  página declara `postingStatus`, y un aviso finalizado da 404/410.
+- Otros portales: `cleaner.check_url` y, si el portal bloqueó, un reintento por
+  el camino de importación.
 """
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import re
 from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
+import httpx
+
 from app.services.apify import _remax_browser_jobs, _remax_via_apify
 from app.services.cleaner import (
     MAX_LINKS,
     Checker,
     CheckResult,
+    _match_dead_marker,
     _verify_all,
     check_url,
 )
+from app.services.ficha import is_zonaprop_url
+from app.services.importer import _fetch_html
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +53,12 @@ _FICHA_PATH_RE = re.compile(
 _REMAX_PATH_RE = re.compile(r'^/(?:\d+-\d+|listings/[^/]+)/?$')
 _NO_EXISTE = 'no se encuentra'
 _EXTRAS = ('Patio', 'Parque', 'Jardín', 'Pileta', 'Piscina', 'Balcón', 'Terraza')
+
+_ZP_STATUS_RE = re.compile(r'postingStatus\s*=\s*"([A-Za-z_]+)"')
+_LECTURAS_EN_PARALELO = 5
+_LECTURA_TIMEOUT = 60.0
+# El último escalón de la lectura es un actor pago por link.
+_MAX_REINTENTOS = 10
 
 
 @dataclass(frozen=True)
@@ -138,6 +154,91 @@ async def _consultar_remax(paths: list[str]) -> dict[str, _Veredicto]:
     return {p: _veredicto_remax(paginas.get(p)) for p in paths}
 
 
+def _json_tras(html: str, marca: str) -> Any:
+    """El valor JSON que sigue a `marca` en un script de la página, o None."""
+    i = html.find(marca)
+    if i < 0:
+        return None
+    try:
+        return json.JSONDecoder().raw_decode(html[i + len(marca):].lstrip())[0]
+    except ValueError:
+        return None
+
+
+def _datos_zonaprop(html: str) -> dict[str, Any]:
+    features = _json_tras(html, 'mainFeatures =') or {}
+
+    def numero(codigo: str, medida: str | None = None) -> int | None:
+        f = features.get(codigo) or {}
+        valor = str(f.get('value') or '')
+        return int(valor) or None if f.get('measure') == medida and valor.isdigit() else None
+
+    precios = [p for op in _json_tras(html, "'pricesData':") or [] for p in op.get('prices') or []]
+    precio: dict[str, Any] = next((p for p in precios if p.get('amount')), {})
+    return {
+        'direccion': (_json_tras(html, "'address':") or {}).get('name') or None,
+        'tipo': (_json_tras(html, "'realEstateType':") or {}).get('name'),
+        'dormitorios': numero('CFT2'),
+        'm2_total': numero('CFT100', 'm²'),
+        'm2_cubiertos': numero('CFT101', 'm²'),
+        'm2_terreno': None,
+        'cocheras': numero('CFT7'),
+        'extras': [],
+        'precio': precio.get('amount'),
+        'moneda': precio.get('isoCode'),
+    }
+
+
+def _veredicto_zonaprop(html: str) -> _Veredicto:
+    m = _ZP_STATUS_RE.search(html)
+    if not m:
+        return _Veredicto('sin_verificar', 'ZonaProp no devolvió los datos del aviso')
+    if m.group(1) == 'ONLINE':
+        return _Veredicto('publicada', 'publicada en ZonaProp', _datos_zonaprop(html))
+    return _Veredicto(
+        'sin_verificar', f'ZonaProp la muestra con estado "{m.group(1)}"', _datos_zonaprop(html),
+    )
+
+
+def _veredicto_generico(html: str) -> _Veredicto:
+    marca = _match_dead_marker(html)
+    if marca:
+        return _Veredicto('caida', f'la página dice "{marca}"')
+    return _Veredicto('publicada', 'el aviso sigue publicado')
+
+
+async def _leer(urls: list[str]) -> dict[str, _Veredicto]:
+    """Lee cada aviso por el camino de importación de fichas, que pasa los bloqueos
+    que frenan a `check_url`."""
+    sem = asyncio.Semaphore(_LECTURAS_EN_PARALELO)
+
+    async def leer(url: str) -> _Veredicto:
+        async with sem:
+            try:
+                html = await asyncio.wait_for(_fetch_html(url), _LECTURA_TIMEOUT)
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                if status in (404, 410):
+                    return _Veredicto('caida', 'el portal ya no tiene el aviso')
+                return _Veredicto('sin_verificar', f'el portal respondió HTTP {status}')
+            except Exception as exc:
+                logger.warning('alternativas: no se pudo leer %s: %s', url, exc)
+                return _Veredicto('sin_verificar', 'el portal bloqueó la consulta')
+        return _veredicto_zonaprop(html) if is_zonaprop_url(url) else _veredicto_generico(html)
+
+    unicas = list(dict.fromkeys(urls))
+    return dict(zip(unicas, await asyncio.gather(*map(leer, unicas)), strict=True))
+
+
+async def _consultar_otros(urls: list[str], checker: Checker) -> dict[str, _Veredicto]:
+    if not urls:
+        return {}
+    directos: dict[str, CheckResult] = await _verify_all(urls, check=checker, concurrency=10)
+    veredictos = {u: _Veredicto(_ESTADO[r.verdict], r.reason) for u, r in directos.items()}
+    dudosos = [u for u, v in veredictos.items() if v.estado == 'sin_verificar']
+    return {**veredictos, **await _leer(dudosos[:_MAX_REINTENTOS])}
+
+
 async def _buscar_fichas(sb: Any, ids: list[str]) -> dict[str, dict[str, Any]] | None:
     """Filas por id, o None si no se pudo consultar (que no es "no existen")."""
     if not ids:
@@ -191,19 +292,16 @@ async def verificar_alternativas(
             a_mirar[url] = str(fila['url_origen']).strip()
 
     paths = {u: p for u, destino in a_mirar.items() if (p := _remax_path(destino))}
-    remax = await _consultar_remax(list(dict.fromkeys(paths.values())))
-    directos = [destino for u, destino in a_mirar.items() if u not in paths]
-    otros: dict[str, CheckResult] = (
-        await _verify_all(directos, check=checker or check_url, concurrency=10)
-        if directos else {}
+    resto = {u: destino for u, destino in a_mirar.items() if u not in paths}
+    remax, zonaprop, otros = await asyncio.gather(
+        _consultar_remax(list(dict.fromkeys(paths.values()))),
+        _leer([d for d in resto.values() if is_zonaprop_url(d)]),
+        _consultar_otros([d for d in resto.values() if not is_zonaprop_url(d)],
+                         checker or check_url),
     )
 
     for url, destino in a_mirar.items():
-        if url in paths:
-            v = remax[paths[url]]
-        else:
-            r = otros[destino]
-            v = _Veredicto(_ESTADO[r.verdict], r.reason)
+        v = remax[paths[url]] if url in paths else {**otros, **zonaprop}[destino]
         if v.datos is None and v.estado != 'caida' and url in fichas and filas:
             v = _Veredicto(v.estado, v.motivo, _datos_ficha(filas[fichas[url]]))
         veredictos[url] = v
